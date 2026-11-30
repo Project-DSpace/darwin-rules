@@ -1,0 +1,5 @@
+# Does not pass Bend's type check. The function does not use its argument.
+# Term.wnf never runs the argument and gives (.True, ()); the machine runs
+# the argument first, as Eval does, and its data check stops the run.
+Unused : ∀n : Nat -> ∀l : List -> Bool =
+  λn => λl => ((λx => (.True, ())) ((λ+y => (y +y)) +(λ+y => (y +y))))

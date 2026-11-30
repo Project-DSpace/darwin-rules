@@ -1,0 +1,5 @@
+# The layout that the code keeps: a line has at most 120 characters, and a
+# call, a struct literal, an array or a chain stays on one line when it fits
+# in that width.
+max_width = 120
+use_small_heuristics = "Max"

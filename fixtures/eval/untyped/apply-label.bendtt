@@ -1,0 +1,4 @@
+# Does not pass Bend's type check. A label is applied to an argument, and
+# no rule applies a label.
+Apply.label : ∀n : Nat -> ∀l : List -> Bool =
+  λn => λl => (.True l)

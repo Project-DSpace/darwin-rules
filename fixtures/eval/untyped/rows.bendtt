@@ -1,0 +1,7 @@
+# Does not pass Bend's type check (its matches outside a case tree have no
+# annotation). It uses the rows of the machine that the other fixtures do
+# not: a let at quantity 0 and at quantity 1, a meet of quantities, a
+# rewrite by {==}, a match and a pair match outside a walk, a pair at
+# quantity 0 and an annotation.
+Rows : ∀n : Nat -> ∀l : List -> Bool =
+  λn => λl => !-z = n; !q = (.Q2 <&> .Q1); %{==} : x, h => Bool; (λ{.Q0: (.False, ()); λ{.Q1: (λ{(,): λ-a => λb => b} (-z, {(.True, ()) : Bool})); λ{}}} q)

@@ -1,0 +1,62 @@
+# Cases of the reference evaluator, on the books lib.bendtt, typed.bendtt
+# and untyped/*.bendtt of this folder.
+#
+# The line that starts with "labels" gives the five run labels, in the
+# order cell, end, record, zero, succ.
+#
+# Each other line is one case. Its fields are separated by spaces:
+#
+#   name      a name for the case
+#   entry     the name of the entry definition
+#   argument  a decimal number, 0x and hex digits, 2^k, or 2^k-1
+#   parts     - for no part; otherwise parts separated by commas. A part is
+#             three labels separated by /, and N*part is the part N times.
+#   status    Value or Stuck
+#   result    the label of the result of a Value, or -
+#   steps     the number of steps of MACHINE.md, or - when it is not given
+#   kernel    what the kernel's evaluator Term.wnf gives on the same run:
+#             same (the same status and result), differ (another answer),
+#             fuel (it stops at FUEL), or skip (the terms of the inputs are
+#             too large to make, so neither Term.wnf nor the naive
+#             evaluator runs)
+#
+# The step counts were found by hand, row by row, from MACHINE.md.
+
+labels Cons Nil Item Zero Succ
+
+const-0       Const        0        -                                             Value  True   13  same
+const-big     Const        2^255    3*Red/Green/Blue                              Value  True   13  skip
+empty-none    Empty        0        -                                             Value  True   15  same
+empty-one     Empty        5        Red/Green/Blue                                Value  False  20  same
+empty-many    Empty        5        1000*Blue/Red/Green                           Value  False  20  same
+head-none     Head         0        -                                             Value  Red    15  same
+head-one      Head         0        Green/Blue/Red                                Value  Green  24  same
+head-many     Head         0        Blue/Red/Red,999*Red/Green/Blue               Value  Blue   24  same
+head-big      Head         2^256-1  Green/Green/Green                             Value  Green  24  skip
+iszero-0      IsZero       0        -                                             Value  True   17  same
+iszero-1      IsZero       1        -                                             Value  False  20  same
+iszero-9      IsZero       9        Red/Red/Red                                   Value  False  20  same
+iszero-big    IsZero       2^255    -                                             Value  False  20  skip
+iszero-max    IsZero       2^256-1  -                                             Value  False  20  skip
+arg-0         Arg          0        -                                             Value  Zero   9   same
+arg-1         Arg          1        -                                             Stuck  -      9   same
+arg-big       Arg          2^255    -                                             Stuck  -      9   skip
+rest-none     Rest         7        -                                             Value  Nil    9   same
+rest-one      Rest         7        Red/Red/Red                                   Stuck  -      9   same
+keep-0        Keep         0        -                                             Value  True   22  same
+keep-2        Keep         2        -                                             Value  True   22  same
+keep-big      Keep         2^255    -                                             Value  True   22  skip
+keep-max      Keep         2^256-1  -                                             Value  True   22  skip
+parity-0      Parity       0        -                                             Value  True   -   same
+parity-1      Parity       0        Red/Green/Blue                                Value  False  -   same
+parity-2      Parity       0        2*Red/Green/Blue                              Value  True   -   same
+parity-3      Parity       0        Red/Red/Red,Green/Green/Green,Blue/Blue/Blue  Value  False  -   same
+parity-6      Parity       3        6*Blue/Green/Red                              Value  True   -   same
+parity-51     Parity       0        51*Red/Green/Blue                             Value  False  -   same
+loop-self     Loop.self    0        -                                             Stuck  -      12  fuel
+loop-let      Loop.let     0        -                                             Stuck  -      10  fuel
+erase         Erase        0        -                                             Value  True   16  same
+unused        Unused       0        -                                             Stuck  -      15  differ
+rows          Rows         0        -                                             Value  True   43  same
+partial       Partial      0        -                                             Stuck  -      10  same
+apply-label   Apply.label  0        -                                             Stuck  -      12  same

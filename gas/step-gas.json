@@ -1,0 +1,5 @@
+{
+  "gasPerEvalStep": 2950,
+  "gasPerForward": 193071,
+  "gasPerPartRead": 59428
+}

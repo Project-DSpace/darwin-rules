@@ -1,0 +1,4 @@
+# Does not pass Bend's type check. The final value is a call that waits
+# for an argument, which is not a value of the result's shape.
+Partial : ∀n : Nat -> ∀l : List -> Bool =
+  λn => λl => Nat.double

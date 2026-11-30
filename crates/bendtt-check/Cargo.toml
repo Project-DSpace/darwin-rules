@@ -1,0 +1,23 @@
+[package]
+name = "bendtt-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "A plain Rust port of the BendTT kernel checker of Bend 2.0.39 (bend2/bendtt.lean, lines 67 to 1483)"
+
+[features]
+default = ["std"]
+# The command line and the native runner. Without it the crate is no_std
+# with alloc.
+std = []
+
+[dependencies]
+
+[[bin]]
+name = "bendtt-rs"
+path = "src/bin/bendtt-rs.rs"
+required-features = ["std"]
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -1,0 +1,3 @@
+# The case files that scripts/storediff.sh writes.
+*
+!.gitignore

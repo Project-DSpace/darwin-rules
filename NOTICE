@@ -1,0 +1,14 @@
+darwin-rules
+
+This repository is licensed under the Apache License, Version 2.0 (see
+LICENSE).
+
+The crate crates/bendtt-check is a Rust port of the BendTT kernel of
+Bend 2.0.39, and the format and the evaluator of this repository follow
+that kernel. The port follows the file bend2/bendtt.lean of Bend at tag
+v2.0.39 (commit a3efe8a3801f423827424227172eed9802c5e6cb), whose SHA-256
+with LF line endings is
+d7268ff461de974bd4cd875d9766c71c62ee6b2e6411b9bab84839870db68a80.
+
+Bend is Copyright 2026 HigherOrderCO and is licensed under the Apache
+License, Version 2.0. Its repository is https://github.com/bendlang/bend.

@@ -1,0 +1,4 @@
+# Does not pass Bend's type check. Under Term.wnf the self application
+# never ends; the machine's data check on the let of quantity 2 stops it.
+Loop.let : ∀n : Nat -> ∀l : List -> Bool =
+  λn => λl => !+d = λ+x => (x +x); (d +d)

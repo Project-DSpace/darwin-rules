@@ -1,0 +1,27 @@
+{
+  "about": "The creation code of each contract as forge builds it from contracts/, with the settings of contracts/foundry.toml. creationLength and runtimeSize are in bytes; keccak256 and sha256 are hashes of the creation code. The creation code of FormEvaluator does not include its constructor argument.",
+  "compiler": {
+    "solc_version": "0.8.38",
+    "evm_version": "cancun",
+    "optimizer": true,
+    "optimizer_runs": 200,
+    "via_ir": true,
+    "auto_detect_remappings": false
+  },
+  "contracts": {
+    "FormStore": {
+      "file": "contracts/creation/FormStore.hex",
+      "creationLength": 15251,
+      "runtimeSize": 15225,
+      "keccak256": "0x8e0303090d083c88621fb15ba60d17915ed2b288e0495ce412c9e66ab85ecd5c",
+      "sha256": "0xf0816ec4d84c63cac398ab307a8b485417adccc8a33e6a395f64b89eba8a38a8"
+    },
+    "FormEvaluator": {
+      "file": "contracts/creation/FormEvaluator.hex",
+      "creationLength": 13845,
+      "runtimeSize": 13694,
+      "keccak256": "0xbc247b50ffddf41562f6e25f0931b5fcf4c4a7c09a1a83e5595a994414744fd4",
+      "sha256": "0x5de7b20b02cdddc33095019c1561bef5df354c92502200a8c4f0d0e0fc7590b3"
+    }
+  }
+}

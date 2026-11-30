@@ -1,0 +1,30 @@
+[profile.default]
+src = "src"
+test = "test"
+out = "out"
+solc_version = "0.8.38"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+# The code generator through Yul: it inlines the small internal functions
+# of the evaluator and plans the stack across them, which lowers the gas of
+# a step. The setting applies to every contract of the build.
+via_ir = true
+# A chain with a cap of 98,304 bytes on runtime code. Without this line,
+# forge applies the 24,576 bytes of EIP-170, and a test that deploys a larger
+# contract reverts.
+code_size_limit = 98304
+# Every remapping that forge gives to solc goes into the metadata at the end
+# of the creation code. These contracts import by relative path only, so
+# forge adds none.
+auto_detect_remappings = false
+# The differential check of the store (test/StoreDiff.t.sol) reads its case
+# files from ./storediff. The differential check of the evaluator
+# (test/EvalDiff.t.sol) reads the cases that scripts/evaldiff.sh writes to
+# ./cache/evaldiff. The tests read the shared vectors in ../vectors, which the
+# Rust tests also read.
+fs_permissions = [
+    { access = "read", path = "./storediff" },
+    { access = "read", path = "./cache/evaldiff" },
+    { access = "read", path = "../vectors" },
+]

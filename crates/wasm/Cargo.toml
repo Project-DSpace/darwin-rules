@@ -1,0 +1,20 @@
+[package]
+name = "rules-wasm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "A WebAssembly build of the encoder, keys, the store's checks, Bend's type check, the text view and the reference evaluator"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+eval = { path = "../eval" }
+form = { path = "../form" }
+
+[lints.rust]
+# "deny", not "forbid": each export carries #[unsafe(no_mangle)], which
+# this lint counts, and each export allows it by name. The crate has no
+# other unsafe code.
+unsafe_code = "deny"

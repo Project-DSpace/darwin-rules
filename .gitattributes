@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.bendtt -text
+*.wasm binary
+*.bin binary

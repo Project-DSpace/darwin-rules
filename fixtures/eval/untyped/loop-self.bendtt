@@ -1,0 +1,5 @@
+# Does not pass Bend's type check. Under the kernel's evaluator Term.wnf
+# the self application never ends; the machine's data check stops it:
+# a binder of quantity 2 receives a lambda, which is not data.
+Loop.self : ∀n : Nat -> ∀l : List -> Bool =
+  λn => λl => ((λ+x => (x +x)) +(λ+x => (x +x)))

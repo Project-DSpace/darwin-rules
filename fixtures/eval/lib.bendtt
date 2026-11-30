@@ -1,0 +1,36 @@
+# Types and helper definitions for the evaluator's fixtures.
+# Nat.arms, Nat and Nat.double are the definitions of FORMAT.md, sections 13 and 14.
+# Every definition in this file is meant to pass Bend's type check.
+
+Nat.arms : ∀x0 : <Zero, Succ> -> *(.Q2) =
+  λ{.Zero: <()>; λ{.Succ: Σx0 : Nat -> <()>; λ{}}}
+
+Nat : *(.Q2) =
+  Σx0 : <Zero, Succ> -> (Nat.arms x0)
+
+Nat.double : ∀x0 : Nat -> Nat =
+  λ{(,): λ{.Zero: λ{(): (.Zero, ()); λ{}}; λ{.Succ: λ{(,): λx0 => λ{(): (.Succ, ((.Succ, ((Nat.double x0), ())), ())); λ{}}}; λ{}}}}
+
+Color : *(.Q2) =
+  Σx0 : <Red, Green, Blue> -> <()>
+
+Item : *(.Q2) =
+  Σx0 : <Item> -> Σx1 : Color -> Σx2 : Color -> Σx3 : Color -> <()>
+
+List.arms : ∀x0 : <Nil, Cons> -> *(.Q2) =
+  λ{.Nil: <()>; λ{.Cons: Σx0 : Item -> Σx1 : List -> <()>; λ{}}}
+
+List : *(.Q2) =
+  Σx0 : <Nil, Cons> -> (List.arms x0)
+
+Bool : *(.Q2) =
+  Σx0 : <True, False> -> <()>
+
+Bool.not : ∀x0 : Bool -> Bool =
+  λ{(,): λ{.True: λ{(): (.False, ()); λ{}}; λ{.False: λ{(): (.True, ()); λ{}}; λ{}}}}
+
+Nat.even : ∀x0 : Nat -> Bool =
+  λ{(,): λ{.Zero: λ{(): (.True, ()); λ{}}; λ{.Succ: λ{(,): λx0 => λ{(): (Bool.not (Nat.even x0)); λ{}}}; λ{}}}}
+
+List.length : ∀x0 : List -> Nat =
+  λ{(,): λ{.Nil: λ{(): (.Zero, ()); λ{}}; λ{.Cons: λ{(,): λx0 => λ{(,): λx1 => λ{(): (.Succ, ((List.length x1), ())); λ{}}}}; λ{}}}}

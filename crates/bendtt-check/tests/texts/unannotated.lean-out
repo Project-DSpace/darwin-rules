@@ -1,0 +1,4 @@
+SOME PROOFS FAIL
+In A:
+expected: an annotated term
+observed: λx0 => x0

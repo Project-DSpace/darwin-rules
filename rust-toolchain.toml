@@ -1,0 +1,6 @@
+# The Rust version, the components and the target that the build and the
+# tests of this repository use. rustup reads this file.
+[toolchain]
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown"]

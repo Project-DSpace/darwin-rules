@@ -1,0 +1,16 @@
+[workspace]
+resolver = "3"
+# Every folder under crates/ is a member. Each crate states its edition,
+# publish setting and lints in its own Cargo.toml, with no workspace
+# inheritance, so that a copy of one crate builds unchanged inside another
+# workspace.
+members = ["crates/*"]
+
+[profile.release]
+# The code uses u64 where Lean uses Nat, and u32 where the format writes
+# four bytes. With these checks an overflow that should be impossible stops
+# the program instead of giving a wrapped number.
+overflow-checks = true
+
+[profile.test]
+overflow-checks = true

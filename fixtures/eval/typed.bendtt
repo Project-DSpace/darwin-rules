@@ -1,0 +1,35 @@
+# Entries of runs that are meant to pass Bend's type check. They use the
+# definitions of lib.bendtt. Each entry takes the argument n and the list
+# of parts l, as a run gives them.
+
+# MACHINE.md, example 11.1: a constant result.
+Const : ∀n : Nat -> ∀l : List -> Bool =
+  λn => λl => (.True, ())
+
+# MACHINE.md, example 11.2: a match on the list.
+Empty : ∀n : Nat -> ∀l : List -> Bool =
+  λn => λ{(,): λ{.Nil: λ{(): (.True, ()); λ{}}; λ{.Cons: λ{(,): λh => λ{(,): λt => λ{(): (.False, ()); λ{}}}}; λ{}}}}
+
+# The first field of the first part, or Red for an empty list.
+Head : ∀n : Nat -> ∀l : List -> Color =
+  λn => λ{(,): λ{.Nil: λ{(): (.Red, ()); λ{}}; λ{.Cons: λ{(,): λ{(,): λ{.Item: λ{(,): λa => λ{(,): λb => λ{(,): λc => λ{(): λ{(,): λt => λ{(): a; λ{}}}; λ{}}}}}; λ{}}}}; λ{}}}}
+
+# Whether the number of parts is even: recursion on the list and on the number.
+Parity : ∀n : Nat -> ∀l : List -> Bool =
+  λn => λl => (Nat.even (List.length l))
+
+# A match on the argument after both arguments are bound (a match node).
+IsZero : ∀n : Nat -> ∀l : List -> Bool =
+  λn => λl => (λ{(,): λ{.Zero: λ{(): (.True, ()); λ{}}; λ{.Succ: λ{(,): λp => λ{(): (.False, ()); λ{}}}; λ{}}}} n)
+
+# MACHINE.md, example 11.3: a lazy value as the final value.
+Arg : ∀n : Nat -> ∀l : List -> Nat =
+  λn => λl => n
+
+Rest : ∀n : Nat -> ∀l : List -> List =
+  λn => λl => l
+
+# The argument goes through three binders of quantity 2. The data check
+# reads one flag, so the number of steps does not depend on the argument.
+Keep : ∀+n : Nat -> ∀l : List -> Bool =
+  λ+n => λl => !+m = n; ({λ+x => (.True, ()) : ∀+x : Nat -> Bool} +m)

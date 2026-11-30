@@ -1,0 +1,5 @@
+# Does not pass Bend's type check. The argument at quantity 0 is a self
+# application that never ends, but no evaluator runs an argument at
+# quantity 0, so both give (.True, ()).
+Erase : ∀n : Nat -> ∀l : List -> Bool =
+  λn => λl => ((λ-x => (.True, ())) -((λ+y => (y +y)) +(λ+y => (y +y))))
