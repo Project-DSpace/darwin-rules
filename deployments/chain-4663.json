@@ -1,0 +1,42 @@
+{
+  "about": "Deployed addresses of FormStore, FormEvaluator and BundleJudgeV3Factory on chain 4663, deployed through the deterministic deployment proxy with salt zero. FormStore and FormEvaluator use contracts/creation/FormStore.hex and contracts/creation/FormEvaluator.hex from commit d214de0bcd80d0383c132b53fee29dddeb3b7dd5.",
+  "chainId": 4663,
+  "proxy": "0x4e59b44847b379578588920cA78FbF26c0B4956C",
+  "salt": "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "token": "0x511f76A3De41F000EC11EA4fD212fb3587c6cef3",
+  "pools": "0x244944ec6ea8308f18A9123751F3aA3b5A809E96",
+  "formContractsCommit": "d214de0bcd80d0383c132b53fee29dddeb3b7dd5",
+  "formStore": {
+    "address": "0x959E6B831853620cf8FEaad028901e0d149b41a8",
+    "tx": "0x4e0fc7af9b7fe34cef0ba2497d74a30f2e0376240d4d715812175239ef342b62",
+    "block": 126714531,
+    "creationCodeHash": "0x8e0303090d083c88621fb15ba60d17915ed2b288e0495ce412c9e66ab85ecd5c",
+    "initCodeHash": "0x8e0303090d083c88621fb15ba60d17915ed2b288e0495ce412c9e66ab85ecd5c",
+    "codeHash": "0xf04f88c9326ba91d406bad27e36d481428303440a25867b36c733e00fedf8350"
+  },
+  "formEvaluator": {
+    "address": "0xef8b922B7895133692D65325cb6298a4422a511c",
+    "store": "0x959E6B831853620cf8FEaad028901e0d149b41a8",
+    "tx": "0xb3235d738531c93e08a184a185cca67690cc0a84967d5c52b4969e0c9b72b64d",
+    "block": 126714550,
+    "creationCodeHash": "0xbc247b50ffddf41562f6e25f0931b5fcf4c4a7c09a1a83e5595a994414744fd4",
+    "initCodeHash": "0xdd9718d0f3287d534bd2ee48d2b38e28e3de75c4ef060c2ea991da3819539f14",
+    "codeHash": "0x21908a11ccf0f60061030c331a6b4505a969c81d77af6ae7c4bc83aa315aae60"
+  },
+  "factory": {
+    "address": "0x5Fe0E2F3194CA12865FF3BfEe024F7eBC4f78e4b",
+    "token": "0x511f76A3De41F000EC11EA4fD212fb3587c6cef3",
+    "feePpm": 1000,
+    "feeRecipient": "0xF529b8E18a26428a2331eee23d1BD9060A730f76",
+    "tx": "0x5d5811d1e72bd472f9bd4e7bca8c02754edab2315d9be842529ed865aa307b0b",
+    "block": 126714575,
+    "creationCodeHash": "0xe02d256727258c8585781d0da721685e4235fae3c6ac0c355486bfc69ea058ca",
+    "initCodeHash": "0x4cbb53688d3b4e17065c4c2ddb228e1344474e85df7dc19f2f01db9e3cdd198e",
+    "codeHash": "0xda5f70bfc1f7a61b10eea63f2405bfb74f6c73d3e02b90bf8bba35a728e2bf8e"
+  },
+  "bundleJudgeV3CreationCode": {
+    "file": "deployments/BundleJudgeV3.creation.hex",
+    "keccak256": "0x58064ee616c59f000b86f226d0627c5f1f2f692a038b2495587960dd229fc621"
+  },
+  "addressVectors": "deployments/address-vectors.json"
+}
