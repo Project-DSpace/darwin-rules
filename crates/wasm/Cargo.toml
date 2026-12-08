@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 eval = { path = "../eval" }
 form = { path = "../form" }
+tally = { path = "../tally" }
 
 [lints.rust]
 # "deny", not "forbid": each export carries #[unsafe(no_mangle)], which

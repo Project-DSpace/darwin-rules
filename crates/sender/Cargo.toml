@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 license = "Apache-2.0"
-description = "The step sender: stores forms, settles an instance on its stepped route, and reads its state, with the binary rules"
+description = "The step sender: stores forms, settles an instance on its stepped route or a copy of the tally judge, and reads its state, with the binary rules"
 
 [lib]
 path = "src/lib.rs"
@@ -29,6 +29,7 @@ clap = { version = "4", features = ["derive"] }
 eval = { path = "../eval" }
 form = { path = "../form" }
 serde_json = "1"
+tally = { path = "../tally" }
 tokio = { version = "1", features = ["rt", "time"] }
 zeroize = "1"
 

@@ -1,0 +1,10 @@
+vectors/tally-generic.json: generic vectors of the tally judge, as its member "about" gives them:
+92 declarations over stand-in types (FORMAT.md section 16), 3 declarations with an empty list that the
+decoder accepts, 26 groups that the decoder refuses with their refusal codes, and 656 tallies with their
+lists present, encode and reference (FORMAT.md sections 17 and 18).
+
+scripts/vectors.sh adds its declarations and tallies to vectors/tally.json, and the test
+generic_declarations_and_tallies of crates/tally/tests/vectors.rs checks them against the crate tally.
+
+SHA-256:
+962cfee926f97134e4493907ae14850397b4af0e85aca3a010f7f603529f7a00  tally-generic.json

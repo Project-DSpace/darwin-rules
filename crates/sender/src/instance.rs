@@ -11,7 +11,7 @@ use anyhow::{Result, anyhow, bail};
 use form::{Key, Stored};
 
 use crate::abi::{self, IBundleJudgeV3, IERC20, IFormEvaluator, IPools, Part, Pool, Progress};
-use crate::chain::{Chain, Estimated, Head};
+use crate::chain::{CallFailure, Chain, Estimated, Head};
 use crate::config::{ConfigV3, address_of_call, config_call};
 use crate::labels::{Reading, reading};
 use crate::parts::Known;
@@ -144,8 +144,8 @@ pub fn published_from(pairs: &[(U256, Part)], state: &State) -> Result<Known> {
     let count = to_usize(cursor, "the publish cursor")?;
     if parts.len() != count {
         bail!(
-            "the logs give {} parts below the publish cursor {count}: give a block range that holds every PartPublished log",
-            parts.len()
+            "the logs give {} below the publish cursor {count}: give a block range that holds every PartPublished log",
+            crate::counted(parts.len(), "part", "parts")
         );
     }
     Known::prefix(parts, state.progress.publishCursor, state.config.parts_head)
@@ -298,9 +298,9 @@ pub fn check_form_evaluator_code(instance: Address, c: &ConfigV3, code: &[u8]) -
         format!("no code is at the form evaluator {}", c.form_evaluator)
     } else {
         format!(
-            "the code at the form evaluator {} ({} bytes) has the keccak256 {have:#x}",
+            "the code at the form evaluator {} ({}) has the keccak256 {have:#x}",
             c.form_evaluator,
-            code.len()
+            crate::counted(code.len(), "byte", "bytes")
         )
     };
     bail!(
@@ -316,9 +316,9 @@ pub async fn factory_address_of(chain: &Chain, factory: Address, c: &ConfigV3, b
     let out = chain.view_raw_at(factory, address_of_call(c), block).await?;
     if out.len() != 32 || out[..12].iter().any(|&b| b != 0) {
         bail!(
-            "{factory} answers addressOf(config) with 0x{} ({} bytes), which is not one address (an address with no contract answers 0x)",
+            "{factory} answers addressOf(config) with 0x{} ({}), which is not one address (an address with no contract answers 0x)",
             form::hex(&out),
-            out.len()
+            crate::counted(out.len(), "byte", "bytes")
         );
     }
     Ok(Address::from_slice(&out[12..]))
@@ -542,7 +542,10 @@ pub fn plan(state: &State, known: &Known, file: bool) -> Result<Due> {
             let read = to_usize(p.read, "the read cursor")?;
             if read > known.len() {
                 if known.whole {
-                    bail!("the read cursor {read} is past the end of the list of {} parts", known.len());
+                    bail!(
+                        "the read cursor {read} is past the end of the list of {}",
+                        crate::counted(known.len(), "part", "parts")
+                    );
                 }
                 return Ok(Due::Waiting { published: p.published });
             }
@@ -589,10 +592,10 @@ pub fn halve(size: u64) -> Option<u64> {
 pub enum Fit {
     /// The size, its estimate and its calldata.
     Fits { size: u64, gas: u64, data: Bytes },
-    /// Even the smallest size failed: its revert data, the estimate that
-    /// was more than the cap, or the message of the node's error answer
+    /// Even the smallest size failed: the failure of the call, the estimate
+    /// that was more than the cap, or the message of the node's error answer
     /// ([`Estimated::Refused`]).
-    Fails { size: u64, revert: Option<Bytes>, gas: Option<u64>, refused: Option<String> },
+    Fails { size: u64, failed: Option<CallFailure>, gas: Option<u64>, refused: Option<String> },
 }
 
 /// A size whose estimate the node refused with an error answer
@@ -633,10 +636,10 @@ pub async fn fit_with_refusal(
     let mut refusal: Option<Refusal> = None;
     loop {
         let data = data_for(size);
-        let (revert, gas, refused) = match chain.estimate_size_at(from, to, &data, block).await? {
+        let (failed, gas, refused) = match chain.estimate_size_at(from, to, &data, block).await? {
             Estimated::Gas(gas) if gas <= gas_cap => return Ok((Fit::Fits { size, gas, data }, refusal)),
             Estimated::Gas(gas) => (None, Some(gas), None),
-            Estimated::Failed(revert) => (Some(revert), None, None),
+            Estimated::Failed(failure) => (Some(failure), None, None),
             Estimated::Refused(message) => {
                 // The sizes go down, so this is the smallest size refused.
                 refusal = Some((size, message.clone()));
@@ -645,14 +648,14 @@ pub async fn fit_with_refusal(
         };
         match halve(size) {
             Some(next) => size = next,
-            None => return Ok((Fit::Fails { size, revert, gas, refused }, refusal)),
+            None => return Ok((Fit::Fails { size, failed, gas, refused }, refusal)),
         }
     }
 }
 
-/// Why a size does not fit: the revert data of its estimate, or the
+/// Why a size does not fit: the failure of the call in its estimate, or the
 /// estimate that is more than the gas cap.
-pub type Miss = (Option<Bytes>, Option<u64>);
+pub type Miss = (Option<CallFailure>, Option<u64>);
 
 /// The search for a `maxSteps` whose `step` the node estimates within a gas
 /// cap, with no count of the steps left: from 1, the size is doubled while
@@ -681,9 +684,9 @@ pub struct StepSearch {
     fits: Option<(u64, u64)>,
     /// The smallest size known not to fit.
     fails: Option<u64>,
-    /// Why size 1 does not fit: its revert data, its estimate above the
-    /// cap, or the message of the node's error answer.
-    first_miss: Option<(Option<Bytes>, Option<u64>, Option<String>)>,
+    /// Why size 1 does not fit: the failure of the call, its estimate above
+    /// the cap, or the message of the node's error answer.
+    first_miss: Option<(Option<CallFailure>, Option<u64>, Option<String>)>,
     /// The smallest size whose estimate the node refused with an error
     /// answer, and the node's message.
     refusal: Option<Refusal>,
@@ -749,7 +752,7 @@ impl StepSearch {
                 }
                 self.fits = Some((size, gas));
             }
-            Err((revert, gas)) => self.miss(size, (revert, gas, None)),
+            Err((failed, gas)) => self.miss(size, (failed, gas, None)),
         }
     }
 
@@ -763,7 +766,7 @@ impl StepSearch {
         self.miss(size, (None, None, Some(message)));
     }
 
-    fn miss(&mut self, size: u64, why: (Option<Bytes>, Option<u64>, Option<String>)) {
+    fn miss(&mut self, size: u64, why: (Option<CallFailure>, Option<u64>, Option<String>)) {
         self.fails = Some(size);
         if size == 1 {
             self.first_miss = Some(why);
@@ -782,8 +785,8 @@ impl StepSearch {
         match self.fits {
             Some((size, gas)) => Fit::Fits { size, gas, data: step_call(size) },
             None => {
-                let (revert, gas, refused) = self.first_miss.unwrap_or((None, None, None));
-                Fit::Fails { size: 1, revert, gas, refused }
+                let (failed, gas, refused) = self.first_miss.unwrap_or((None, None, None));
+                Fit::Fails { size: 1, failed, gas, refused }
             }
         }
     }
@@ -803,7 +806,7 @@ pub async fn drive_step_search(
         match chain.estimate_size_at(from, to, &step_call(size), block).await? {
             Estimated::Gas(gas) if gas <= gas_cap => search.record(size, Ok(gas)),
             Estimated::Gas(gas) => search.record(size, Err((None, Some(gas)))),
-            Estimated::Failed(revert) => search.record(size, Err((Some(revert), None))),
+            Estimated::Failed(failure) => search.record(size, Err((Some(failure), None))),
             Estimated::Refused(message) => search.record_refused(size, message),
         }
     }
@@ -1289,9 +1292,7 @@ mod tests {
             "eth_call" => {
                 let (to, input) = call_of(params);
                 let selector: [u8; 4] = input.get(..4).and_then(|s| s.try_into().ok()).unwrap_or_default();
-                if to == Some(FACTORY)
-                    && selector == crate::config::selector(&format!("addressOf{}", crate::config::CONFIG_TUPLE))
-                {
+                if to == Some(FACTORY) && selector == crate::config::ADDRESS_OF_SELECTOR {
                     return Ok(hex(&w.address_of.abi_encode()));
                 }
                 if to == Some(w.config.form_evaluator) && selector == IFormEvaluator::stateOfCall::SELECTOR {
@@ -1453,7 +1454,7 @@ mod tests {
         let mut w = world();
         w.address_of = Address::repeat_byte(0x99);
         let (n, _) = node(w);
-        // Without --factory it is read, and its state says so.
+        // Without --factory it is read, and its state gives no factory.
         assert_eq!(read(&n, Pins::default()).unwrap().factory, None);
         let e = read(&n, Pins { factory: Some(FACTORY), ..Pins::default() }).unwrap_err().to_string();
         assert!(e.contains(&format!("{FACTORY}")) && e.contains(&format!("{}", Address::repeat_byte(0x99))), "{e}");
@@ -1818,7 +1819,7 @@ mod tests {
         let (node, url) = estimating(|_, url| Err((TOO_LARGE, format!("{TOO_LARGE_WORDS} at {url}"), None)));
         for (fit, refusal) in [chunk_fit(&url, 8, u64::MAX).unwrap(), step_fit(&url, u64::MAX).unwrap()] {
             match &fit {
-                Fit::Fails { size: 1, revert: None, gas: None, refused: Some(m) } => {
+                Fit::Fails { size: 1, failed: None, gas: None, refused: Some(m) } => {
                     assert!(m.contains(TOO_LARGE_WORDS), "{m}");
                     assert!(!m.contains("secret-path") && !m.contains(&url), "{m}");
                     // The URL is shown as its origin, then `/...`.
@@ -1827,6 +1828,20 @@ mod tests {
                 }
                 f => panic!("{f:?}"),
             }
+        }
+    }
+
+    /// The smallest size fails with no revert data: the result of each search
+    /// holds the node's message, with no full URL.
+    #[test]
+    fn a_smallest_size_that_fails_gives_the_message_of_the_node_with_no_url() {
+        let (node, url) = estimating(|_, url| Err((-32000, format!("invalid opcode: INVALID at {url}"), None)));
+        let message =
+            format!("server returned an error response: error code -32000: invalid opcode: INVALID at {}...", node.url);
+        let failed = Some(CallFailure { revert: Bytes::new(), message });
+        for (fit, refusal) in [chunk_fit(&url, 8, u64::MAX).unwrap(), step_fit(&url, u64::MAX).unwrap()] {
+            assert_eq!(fit, Fit::Fails { size: 1, failed: failed.clone(), gas: None, refused: None });
+            assert_eq!(refusal, None);
         }
     }
 

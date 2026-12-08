@@ -2,6 +2,8 @@
 
 This document defines the bytes of a stored form and the key of each stored definition. Two programs that follow it, for example one in Rust and one in Solidity, must write the same bytes for the same definitions and must compute the same keys. A store that follows it must refuse the same inputs with the same refusal code and the same position.
 
+Sections 16 to 18 define the data that a tally judge reads from stored definitions and gives to a run: the bytes of a declaration and the refusal codes of its decoder (section 16), the presented list of each mode (section 17) and the binary-count encoding (section 18). `STEPS.md`, section 13, gives the contracts of the tally judge.
+
 The terms follow BendTT, the kernel of Bend 2.0.39. The kernel is the file `bend2/bendtt.lean` in the Bend repository. Line numbers in this document refer to that file in Bend 2.0.39.
 
 ## 1. Words used in this document
@@ -528,3 +530,303 @@ Each item gives a group and the refusal that sections 6 and 12 give.
   ```
   0100000002000000001e000000330000000044000000590d000000025132040000000713000000010c000000010000000228290901000000100000000b0d000000025132040000000713000000000c000000010000000228290901000000100000000b
   ```
+
+## 16. The declaration
+
+A **declaration** is a stored definition whose body is data. The body gives the stored definition that a tally judge runs, the mode in which the tally judge makes the list for that run (section 17), the labels of the classes, and the five run labels. The factory of the tally judge decodes a declaration when it makes a rule set (`STEPS.md`, sections 13.2 and 13.3). This section gives the bytes of the group of a declaration, the checks of the decoder and its refusal codes.
+
+The Bend type of a declaration is `Tally.Decl`: one constructor with six fields. Section 16.4 gives the labels of that type and of the types of its fields. Section 16.8 gives the package of shared definitions that holds that type, and the id with which a tool checks the import of that package.
+
+### 16.1 Notation
+
+The layout is a tree of nodes (section 4). This section uses these short forms:
+
+- `L(s)` is a `Lab` node with the label `s`.
+- `T(a, b)` is a `Tup` node with quantity `Q1` (tag `0x0A`, quantity byte `0x01`), with the child `a` and the child `b`.
+- `U` is `L(())`, the `Lab` node of the label `()`.
+- A **constructor value** `C(s; f1, ..., fn)` is `T(L(s), T(f1, T(f2, ... T(fn, U) ...)))`. With no field, `C(s;)` is `T(L(s), U)`. Bend 2.0.39 writes a value of a constructor with the label `s` and the fields `f1` to `fn` in this form. Its BendTT text is `(.s, (f1, (f2, ... (fn, ()))))`.
+- The **entry form** `F(k)` of a key `k` is `Lam Q1 (Lam Q1 (App Q1 (App Q1 R (Var 1)) (Var 0)))`, where `R` is a tag `0x01` node (a reference by key) that holds `k`. Its BendTT text is `λx0 => λx1 => ((k x0) x1)`. Bend 2.0.39 writes a reference to a definition of two arguments in this form when the reference is the value of a field.
+- A **list** of the values `x1` to `xn`, with the labels `cell` and `end`, is `C(cell; x1, C(cell; x2, ... C(cell; xn, C(end;)) ...))`. The empty list is `C(end;)`.
+- A **number** `n`, with the labels `succ` and `zero`, is `C(zero;)` inside `n` constructor values `C(succ; ...)`. For example, the number 1 is `C(succ; C(zero;))`.
+- An **element** is a constructor value with no field, `C(s;)`. Its label is `s`.
+
+### 16.2 The layout
+
+The group of a declaration has exactly one member. The body of that member is:
+
+```
+C(Tally.Decl; entry, counts, mode, classes, projection, runLabels)
+```
+
+The six fields are:
+
+| Field | Term | The decoder gives |
+| --- | --- | --- |
+| 1 `entry` | `F(E)` | `entryKey` = `E`, the key in the `Ref` node |
+| 2 `counts` | `C(Tally.NoCounts;)` or `C(Tally.CountsRun; F(N))` | `countsKey` = 0, or `N`, the key in the `Ref` node |
+| 3 `mode` | `C(Tally.Capped; c)`, where `c` is a number; or `C(Tally.CappedByArgument;)`, `C(Tally.Sorted;)` or `C(Tally.BinaryCounts;)` | `mode`: `Capped` (1), `CappedByArgument` (2), `Sorted` (3) or `BinaryCounts` (4); `cap` = `c` for `Capped`, else 0 |
+| 4 `classes` | `C(Tally.Classes; kinds, qualifiers, verdicts)`, where each of the three is a list of elements | `kindLabels`, `qualifierLabels`, `verdictLabels`: the label hash of each element, in list order |
+| 5 `projection` | `C(Tally.Projection; p, q)`, where each of `p` and `q` is `C(True;)` or `C(False;)` | `keepKind` = (`p` is `C(True;)`), `keepQualifier` = (`q` is `C(True;)`) |
+| 6 `runLabels` | `C(Tally.RunLabels; C(cell; C(record; C(Unit;), C(Unit;), C(Unit;)), C(end;)), C(succ; C(zero;)))` | the run labels `cell`, `end`, `record`, `zero` and `succ`: the label hash of the `Lab` node at each of these five places |
+
+The numbers of `mode` are those of the enum `Mode` of the factory (`STEPS.md`, section 13.2). The value 0, `Listed`, is not a mode of a declaration.
+
+In field 6, the five labels can be any labels. They are the run labels of every run of the rule set (`MACHINE.md`, section 2). Field 6 holds one list cell whose head is one part record with three fields, and the number 1. So its stored term has the label of each of the five run labels at a fixed place, and that label is the label of the stored definitions that make the list and the number.
+
+The lists of field 4 and the number of field 3 use the run labels: the label of each list cell is `cell`, the label of each list end is `end`, the label of each successor is `succ` and the label of zero is `zero` (check 3 of section 16.3).
+
+**Where each field is.** Call the root of the body `t0`. It is a `Tup` node. Its child `b` is `t1`; for `i` from 1 to 5, the child `b` of `ti` is `t(i+1)`. Field `i` is the child `a` of `ti`, and the child `b` of `t6` is `U`. In the bytes, a child is found from its parent by the child distance (section 4.2): the child `a` of a `Tup` node at offset `o` is at `o − d`, where `d` is the first child distance of the node. Section 16.5 gives the offset of each field and of each run label in an example.
+
+**What the decoder does not read.** The decoder does not read the type of the member. A stored definition can be ill-typed (section 12.1), so a declaration that the decoder accepts can have any type. The type check of a declaration is Bend's type check of the definition, which anyone can run on the stored groups. The decoder does not check that `E` or `N` is stored; the factory checks that (`STEPS.md`, section 13.2).
+
+### 16.3 The checks of the decoder and its refusal codes
+
+The decoder reads one stored group, that is a group that passes the decoding of section 6. It accepts the group or refuses it with a code. The checks run in this order, and the first failure is the refusal:
+
+1. **Members.** The group does not have exactly one member.
+2. **Layout.** The body of member 0 is not a term of the layout of section 16.2. This includes each of these cases: a node with a tag, a quantity or a `Var` index that the layout does not give at its place; a `Ref` node with tag `0x13` in place of tag `0x01`; a label other than the label that the layout gives at its place (`Tally.Decl`, `Tally.Classes`, `Tally.Projection`, `Tally.RunLabels`, `Unit` or `()`); a label of field 2, of field 3 or of a value of field 5 that is not one of the labels of the table; a field more or less than the layout gives, for example a seventh field of `Tally.Decl`, a field in an element, or a list cell with one field.
+3. **Labels of the lists and the number.** A list cell of field 4 has a label other than the run label `cell`, a list end of field 4 has a label other than `end`, a successor of the number of field 3 has a label other than `succ`, or its zero has a label other than `zero`.
+4. **A label two times.** One of the three lists of field 4 holds the same label two times.
+5. **Counts and mode.** Field 2 is `C(Tally.CountsRun; ...)` and field 3 is not `C(Tally.BinaryCounts;)`, or field 3 is `C(Tally.BinaryCounts;)` and field 2 is `C(Tally.NoCounts;)`.
+6. **The lists of the binary counts.** Field 3 is `C(Tally.BinaryCounts;)`, and the kind list has fewer than 2 elements, or the qualifier list has no element, or the verdict list has fewer than 4 elements. The encoding of section 18 uses the first two kinds, the first qualifier and the first four verdicts.
+
+In check 2, the decoder finds which of the forms of a list or a number a node is by the child `b` of its `Tup` node: a `Lab` node for a list end or zero, a `Tup` node for a list cell or a successor. It finds which value of field 2, field 3 or field 5 a node is by its label. Every failure of check 2 has the same code, so the order in which a decoder reads the nodes does not change the code.
+
+The refusal codes:
+
+| Code | Check |
+| --- | --- |
+| 1 | members |
+| 2 | layout |
+| 3 | labels of the lists and the number |
+| 4 | a label two times |
+| 5 | counts and mode |
+| 6 | the lists of the binary counts |
+
+The contracts revert with the error `BadDeclaration(uint8 code)` and these codes. A list can be empty, and the cap `c` can be 0. The decoder accepts these, because this format sets no limit on them. The lengths `K`, `Q` and `V` of the three lists of field 4 set the number of classes, `K × Q × V` (section 17.1), and so the number of storage words of counters of each copy of a rule set made from the declaration, `ceil(K × Q × V / 4)` (`STEPS.md`, section 13.10). Neither the decoder nor the factory sets a bound on that number. `STEPS.md` section 13.7 gives what follows when the work on those words does not fit in one call under the gas limit of a transaction.
+
+### 16.4 The labels that the layout gives
+
+| Label bytes | Label hash |
+| --- | --- |
+| `Tally.Decl` | `f85a9937a3e9fba617dbe2e9ced8eb1c9a6fa57bc5fc95d5caf30657f8cab9c1` |
+| `Tally.NoCounts` | `5a5e076dd736d938364bb30cde0e06ad3326d98e74901d68d361187841000323` |
+| `Tally.CountsRun` | `deb1076bd4d08c6e059973580b1504f1737ce1800355b13a1531f4acc9b56242` |
+| `Tally.Capped` | `64ff9d4d86a0b3b561461824c318f878e0e65d3177a899819a60ea63ec435b72` |
+| `Tally.CappedByArgument` | `db25819e86bfaea5abfbf74c3bfba1dd17d2aee42a97d10f3aba2314586d3682` |
+| `Tally.Sorted` | `c08059d925c0176d1e091957ed3fed56943cebe2fbc5a2bb78bb11e35e8bb3e2` |
+| `Tally.BinaryCounts` | `63ef59942607b6f8957f623402613dbd0e7965267a6f9deeab21630df85c4974` |
+| `Tally.Classes` | `6775d92f8d056dfd3053b0352357ce0236d2354b738bf4e7db621f37013b5f2a` |
+| `Tally.Projection` | `47097ca863b08dad7616e4529c520045fc84c9fe43712e2e8e4f2e4419c6b35e` |
+| `True` | `23025ebdc5cdfc5bdfe2d2c2a52d7e7f374f5c135d6d47e3c935c86567e86a53` |
+| `False` | `a2dad57cc42b2b0635f411233812e479f7896335ae3219ac4ef034f5a34c3f0b` |
+| `Tally.RunLabels` | `a86f4145f65298762a1dc2d36969b75a9fe2a9377c9b83d030136889482e498b` |
+| `Unit` | `820b83a4950873c8ab13670e38538d6fc0048ed58367fe64960ff80251a2ada2` |
+| `()` | `861731d50c3880a2ca1994d5ec287b94b2f4bd832a67d3e41c08177bdd5674fe` |
+
+A decoder compares labels by their bytes or by their label hashes (section 3).
+
+### 16.5 Worked example 3: a declaration in the capped mode
+
+This book gives two definitions. `Ex.run` stands for a stored definition that a tally judge runs; to keep the example short, it is a small type. `Ex.D` is a declaration with the cap 1, two kinds, one qualifier and four verdicts, both fields kept, and the run labels `Con`, `Nil`, `Rec.Row`, `Zero` and `Succ`. The type of `Ex.D` is `*2`, which is not the type `Tally.Decl`: the decoder does not read the type (section 16.2).
+
+```
+Ex.run : *(.Q2) =
+  <Mark.A>
+
+Ex.D : *(.Q2) =
+  (.Tally.Decl, (λx0 => λx1 => (Ex.run x0 x1), ((.Tally.NoCounts, ()), ((.Tally.Capped, ((.Succ, ((.Zero, ()), ())), ())), ((.Tally.Classes, ((.Con, ((.Color.Red, ()), ((.Con, ((.Color.Green, ()), ((.Nil, ()), ()))), ()))), ((.Con, ((.Shade.Light, ()), ((.Nil, ()), ()))), ((.Con, ((.Mark.A, ()), ((.Con, ((.Mark.B, ()), ((.Con, ((.Mark.C, ()), ((.Con, ((.Mark.D, ()), ((.Nil, ()), ()))), ()))), ()))), ()))), ())))), ((.Tally.Projection, ((.True, ()), ((.True, ()), ()))), ((.Tally.RunLabels, ((.Con, ((.Rec.Row, ((.Unit, ()), ((.Unit, ()), ((.Unit, ()), ())))), ((.Nil, ()), ()))), ((.Succ, ((.Zero, ()), ())), ()))), ())))))))
+```
+
+The form of the entry `Ex.D` has two groups: first the group of `Ex.run` (41 bytes), then the group of `Ex.D` (1,435 bytes).
+
+```
+Ex.run   group hash 252d9d81c8d156f9a4fdb933bd3bbb82efbb07929728f9ca4b0755bbb8bd0838
+         key(0)     44fb465244619fd47967480d5b2dde949cddc76b51c20a9999f3e010975afb54
+         bytes      010000000100000000150000001a0d00000002513204000000070c00000001000000064d61726b2e41
+Ex.D     group hash a3d2d6ae8586caacfe3f78787295cf51f226dd32362cbea5c2379b70b0dba508
+         key(0)     f67b6f226813c38e41823623cdd4462ea36e1ef7f848e5fc56f76f41427a1bce
+```
+
+The group of `Ex.D` has one member, with type root 21 and body root 1425. The offset of each place of the layout:
+
+| Place | Offset of its root node |
+| --- | --- |
+| the body root `t0` | 1425 |
+| the label `Tally.Decl` | 26 |
+| field 1, `entry` (the outer `Lam`) | 110 |
+| the `Ref` node of field 1 (the key of `Ex.run`) | 41 |
+| field 2, `counts` | 142 |
+| field 3, `mode` | 248 |
+| the number `c` of field 3 | 221 |
+| field 4, `classes` | 912 |
+| the kind list, the qualifier list, the verdict list | 445, 548, 865 |
+| field 5, `projection` | 1022 |
+| field 6, `runLabels` | 1348 |
+| the `Lab` node of the run label `cell`, `record`, `end`, `succ`, `zero` | 1052, 1060, 1197, 1259, 1268 |
+
+The decoder accepts the group and gives:
+
+```
+entryKey         44fb465244619fd47967480d5b2dde949cddc76b51c20a9999f3e010975afb54
+countsKey        0
+mode             Capped (1), cap 1
+kindLabels       e3c395bc7279b8ef3291896614859466187d44b043d8574133ebfbc207096ca2   Color.Red
+                 9cc87e8dce6380effe79983c081d3dc2b44d7829f8a74811d7615bb06a300ec1   Color.Green
+qualifierLabels  53529008f326ebdadc5acd354bd5791179716617113ef9c796f947a64fefc600   Shade.Light
+verdictLabels    0f515d64346c7dc08129d15e1e03cd2ff0ee1aae3de5f9d981e96d7c610206fc   Mark.A
+                 5a8a0f38f59a7c34d83c0a91143fd158cadc2416e4be349bbe6b9de52ea32386   Mark.B
+                 4e8f80b5d57c4e5d95945d94c488234308704f2f7a23d2fa03f387ca44fab4db   Mark.C
+                 a1b3f3aa428becbcdd5f2be4f8a17fdc9c7dd11768526e642799f0808b220a7e   Mark.D
+keepKind         true
+keepQualifier    true
+cell             f34ddaa09f1efbe550530d756ec95503c347cb34d468c626f921c748aea56e93   Con
+end              7cd6dd014a42fb0d717e8e9891b299ded60dd65db9d21ae067d9f23f7dd5ad77   Nil
+record           880ca5075d61a1e6e5a708b7e7a78f01252716d5a07c145f072910d8aa117cf9   Rec.Row
+zero             3983b4460d01879651d35150379070ca757b73fbb4d27d8b95411fbe423d6c71   Zero
+succ             e72ba0b6e99c265e3bd152b67d9228743addf7b083f0bc95a51269b8cc0b3b4c   Succ
+```
+
+The group of `Ex.D`:
+
+```
+01000000010000000015000005910d00000002513204000000070d0000000a54616c6c792e4465636c0144fb465244619fd47967480d5b2dde949cddc76b51c20a9999f3e010975afb54000000000108010000002600000005000000000008010000000f0000000507010000000a0701000000060d0000000e54616c6c792e4e6f436f756e74730d0000000228290a010000001a000000070d0000000c54616c6c792e4361707065640d00000004537563630d000000045a65726f0d0000000228290a0100000010000000070d0000000228290a0100000011000000070a01000000340000000a0d0000000228290a0100000011000000070a01000000600000000a0d0000000d54616c6c792e436c61737365730d00000003436f6e0d00000009436f6c6f722e5265640d0000000228290a0100000015000000070d00000003436f6e0d0000000b436f6c6f722e477265656e0d0000000228290a0100000017000000070d000000034e696c0d0000000228290a010000000f000000070d0000000228290a0100000011000000070a01000000340000000a0a010000005d0000000a0d0000000228290a0100000011000000070a01000000820000000a0a01000000a90000000a0d00000003436f6e0d0000000b53686164652e4c696768740d0000000228290a0100000017000000070d000000034e696c0d0000000228290a010000000f000000070d0000000228290a0100000011000000070a01000000340000000a0a010000005d0000000a0d00000003436f6e0d000000064d61726b2e410d0000000228290a0100000012000000070d00000003436f6e0d000000064d61726b2e420d0000000228290a0100000012000000070d00000003436f6e0d000000064d61726b2e430d0000000228290a0100000012000000070d00000003436f6e0d000000064d61726b2e440d0000000228290a0100000012000000070d000000034e696c0d0000000228290a010000000f000000070d0000000228290a0100000011000000070a01000000340000000a0a01000000580000000a0d0000000228290a0100000011000000070a010000007d0000000a0a01000000a10000000a0d0000000228290a0100000011000000070a01000000c60000000a0a01000000ea0000000a0d0000000228290a0100000011000000070a010000010f0000000a0a01000001330000000a0d0000000228290a0100000011000000070a01000001580000000a0a01000001c90000000a0a010000028e0000000a0d0000001054616c6c792e50726f6a656374696f6e0d00000004547275650d0000000228290a0100000010000000070d00000004547275650d0000000228290a0100000010000000070d0000000228290a0100000011000000070a01000000350000000a0a01000000640000000a0d0000000f54616c6c792e52756e4c6162656c730d00000003436f6e0d000000075265632e526f770d00000004556e69740d0000000228290a0100000010000000070d00000004556e69740d0000000228290a0100000010000000070d00000004556e69740d0000000228290a0100000010000000070d0000000228290a0100000011000000070a01000000350000000a0a01000000590000000a0a010000007f0000000a0d000000034e696c0d0000000228290a010000000f000000070d0000000228290a0100000011000000070a01000000340000000a0a01000000c50000000a0d00000004537563630d000000045a65726f0d0000000228290a0100000010000000070d0000000228290a0100000011000000070a01000000340000000a0d0000000228290a0100000011000000070a01000000590000000a0a010000013c0000000a0d0000000228290a0100000011000000070a01000001610000000a0a01000001d90000000a0a010000047b0000000a0a01000004ef0000000a0a01000005190000000a0a01000005770000000a
+```
+
+### 16.6 Worked example 4: a declaration in the binary-count mode
+
+The book of example 3 with two more definitions:
+
+```
+Ex.run_counts : *(.Q2) =
+  <Mark.B>
+
+Ex.D2 : *(.Q2) =
+  (.Tally.Decl, (λx0 => λx1 => (Ex.run x0 x1), ((.Tally.CountsRun, (λx0 => λx1 => (Ex.run_counts x0 x1), ())), ((.Tally.BinaryCounts, ()), ((.Tally.Classes, ((.Con, ((.Color.Red, ()), ((.Con, ((.Color.Green, ()), ((.Nil, ()), ()))), ()))), ((.Con, ((.Shade.Light, ()), ((.Con, ((.Shade.Dark, ()), ((.Nil, ()), ()))), ()))), ((.Con, ((.Mark.A, ()), ((.Con, ((.Mark.B, ()), ((.Con, ((.Mark.C, ()), ((.Con, ((.Mark.D, ()), ((.Nil, ()), ()))), ()))), ()))), ()))), ())))), ((.Tally.Projection, ((.True, ()), ((.False, ()), ()))), ((.Tally.RunLabels, ((.Con, ((.Rec.Row, ((.Unit, ()), ((.Unit, ()), ((.Unit, ()), ())))), ((.Nil, ()), ()))), ((.Succ, ((.Zero, ()), ())), ()))), ())))))))
+```
+
+The form of the entry `Ex.D2` has three groups: the group of `Ex.run`, the group of `Ex.run_counts` (41 bytes, group hash `635a66e21f7b05129223c19fffd01dc2123aea3e628fe7d43cc61fe75e3a106c`, key(0) `bb1489d950488fec3ec6ad7245856e3c434dc9c91896d079c0d1bc57d4c0d389`), and the group of `Ex.D2` (1,533 bytes, group hash `b2eb22c74f8f50285196059016f15b100599099152db3701ecda83936115c0e9`, key(0) `94aecd207860269f6d7d13deecfc52440c49e5ac55304563a1225dc8f60efbf2`).
+
+The body root is at 1523. Field 2 is at 228, and the `Ref` node of its entry form (the key of `Ex.run_counts`) is at 136. The decoder accepts the group and gives the fields of example 3, with these differences: `countsKey` is `bb1489d950488fec3ec6ad7245856e3c434dc9c91896d079c0d1bc57d4c0d389`; `mode` is `BinaryCounts` (4), cap 0; `qualifierLabels` are `Shade.Light` and `Shade.Dark` (`e9225dc7ce90614078c1fa7360bef1be30b025771dbab74b3b262c5e5895af59`); `keepQualifier` is false.
+
+The group of `Ex.D2`:
+
+```
+01000000010000000015000005f30d00000002513204000000070d0000000a54616c6c792e4465636c0144fb465244619fd47967480d5b2dde949cddc76b51c20a9999f3e010975afb54000000000108010000002600000005000000000008010000000f0000000507010000000a0701000000060d0000000f54616c6c792e436f756e747352756e01bb1489d950488fec3ec6ad7245856e3c434dc9c91896d079c0d1bc57d4c0d389000000000108010000002600000005000000000008010000000f0000000507010000000a0701000000060d0000000228290a010000000d000000070a01000000700000000a0d0000001254616c6c792e42696e617279436f756e74730d0000000228290a010000001e000000070d0000000d54616c6c792e436c61737365730d00000003436f6e0d00000009436f6c6f722e5265640d0000000228290a0100000015000000070d00000003436f6e0d0000000b436f6c6f722e477265656e0d0000000228290a0100000017000000070d000000034e696c0d0000000228290a010000000f000000070d0000000228290a0100000011000000070a01000000340000000a0a010000005d0000000a0d0000000228290a0100000011000000070a01000000820000000a0a01000000a90000000a0d00000003436f6e0d0000000b53686164652e4c696768740d0000000228290a0100000017000000070d00000003436f6e0d0000000a53686164652e4461726b0d0000000228290a0100000016000000070d000000034e696c0d0000000228290a010000000f000000070d0000000228290a0100000011000000070a01000000340000000a0a010000005c0000000a0d0000000228290a0100000011000000070a01000000810000000a0a01000000aa0000000a0d00000003436f6e0d000000064d61726b2e410d0000000228290a0100000012000000070d00000003436f6e0d000000064d61726b2e420d0000000228290a0100000012000000070d00000003436f6e0d000000064d61726b2e430d0000000228290a0100000012000000070d00000003436f6e0d000000064d61726b2e440d0000000228290a0100000012000000070d000000034e696c0d0000000228290a010000000f000000070d0000000228290a0100000011000000070a01000000340000000a0a01000000580000000a0d0000000228290a0100000011000000070a010000007d0000000a0a01000000a10000000a0d0000000228290a0100000011000000070a01000000c60000000a0a01000000ea0000000a0d0000000228290a0100000011000000070a010000010f0000000a0a01000001330000000a0d0000000228290a0100000011000000070a01000001580000000a0a01000002160000000a0a01000002db0000000a0d0000001054616c6c792e50726f6a656374696f6e0d00000004547275650d0000000228290a0100000010000000070d0000000546616c73650d0000000228290a0100000011000000070d0000000228290a0100000011000000070a01000000360000000a0a01000000650000000a0d0000000f54616c6c792e52756e4c6162656c730d00000003436f6e0d000000075265632e526f770d00000004556e69740d0000000228290a0100000010000000070d00000004556e69740d0000000228290a0100000010000000070d00000004556e69740d0000000228290a0100000010000000070d0000000228290a0100000011000000070a01000000350000000a0a01000000590000000a0a010000007f0000000a0d000000034e696c0d0000000228290a010000000f000000070d0000000228290a0100000011000000070a01000000340000000a0a01000000c50000000a0d00000004537563630d000000045a65726f0d0000000228290a0100000010000000070d0000000228290a0100000011000000070a01000000340000000a0d0000000228290a0100000011000000070a01000000590000000a0a010000013c0000000a0d0000000228290a0100000011000000070a01000001610000000a0a01000001da0000000a0a01000004c90000000a0a01000004fb0000000a0a010000057b0000000a0a01000005d90000000a
+```
+
+### 16.7 Declarations that the decoder refuses
+
+Each of the three items below gives a change to the book of examples 3 and 4, the size and the group hash of the changed declaration as an encoder writes it (section 10), and the refusal.
+
+- `Ex.D` with the verdict list `Mark.A`, `Mark.B`, `Mark.B`, `Mark.D` (1,435 bytes, group hash `ef22d012fe02d313f8052c828991b45b91f3870f87902a1e57baa7747196dbbf`): code 4, a label two times.
+- `Ex.D` with field 3 `(.Tally.Listed, ())` (1,363 bytes, group hash `201064339fbb554ecc0e666aae4ba50536d225640ea5f0c793ad5b9c871d9b7c`): code 2, because `Tally.Listed` is not a label of field 3. The `Lab` node of that label is at offset 152.
+- `Ex.D2` with the qualifier list `Shade.Light` only, the verdict list `Mark.A`, `Mark.B`, `Mark.C` and both fields kept (1,382 bytes, group hash `5c418f55efc1c17977987d5f83b74c86c21cabd317fafd2f9e42c44ff1cf1624`): code 6, three verdicts in the binary-count mode.
+
+Each of the four items below gives a changed declaration or a changed group and the refusal. The refusal of each of these four items follows from the checks of section 16.3, and this section does not give the bytes of these four groups.
+
+- `Ex.D` with field 2 `(.Tally.CountsRun, (λx0 => λx1 => (Ex.run_counts x0 x1), ()))`: code 5, because the mode is not the binary-count mode.
+- `Ex.D` with a seventh field after field 6: code 2.
+- `Ex.D` with the kind list written with the cell label `Cons` in place of `Con`: code 3.
+- A group of two members whose member 0 is `Ex.D`: code 1. (Section 8.1 gives no such group when the members do not name each other, so an encoder does not write it; a decoder that reads bytes from another source checks it.)
+
+### 16.8 The shared definitions that a declaration package imports
+
+The type `Tally.Decl` and the Bend definitions that make the presented list of each mode of a declaration (section 17) and the binary-count encoding (section 18) are written once, in the Bend package `tally-core`. A **declaration package** is a Bend package that imports `tally-core` and defines declarations. Its build records the declaration key of each of its declarations and the id of the `tally-core` that the package imports, and the manifest of the package lists the ids of the packages that it imports. The **canonical id** of `tally-core` is the id that the build of `tally-core` prints:
+
+```
+0xee01e5c2ac87e40bf780ac1eee624319e63281ada481131ea5ad750c80bc9778
+```
+
+A build of `tally-core` from other sources prints another id. A tool that reads a declaration package takes the canonical id of this section, which is part of the code of the tool. The tool does not take the id from the package that the tool reads, or from the `tally-core` next to which that package was built. The tool compares, as 32-byte values (the case of the hex digits ignored), the id of `tally-core` that the record of the build of the package names, which must be equal to the canonical id, and then the ids that the manifest of the package lists, which must include the canonical id. When a comparison fails, the tool states the first comparison that fails, and does not show a law of that package as a law about the presented list of section 17 or 18: a package that imports another `tally-core` can prove its laws about the definitions of that other package.
+
+## 17. The presented list
+
+A tally judge does not run the stored definition on each part. It counts the parts by class, and when every part is read, it runs the stored definition once on a short list that it makes from the counts alone. That list is the **presented list**. This section gives the presented list of each mode. `STEPS.md` section 13 gives how the tally judge reads the parts and runs the list.
+
+### 17.1 Places, classes and counts
+
+A rule set (`STEPS.md`, section 13.3) holds three lists of label hashes: the kind list of `K` labels, the qualifier list of `Q` labels and the verdict list of `V` labels. In a rule set made from a declaration, they are the three lists of field 4 (section 16.2). The **place** of a label in a list is its index, from 0.
+
+A part read by a tally judge has a kind place `k`, a qualifier place `q` and an outcome. The rule set reads the outcome as a verdict place `v` (`readingOf`, `STEPS.md` sections 13.2 and 13.3). The **class** of the part is `(k, q, v)`. The **class index** of the class is `(k × Q + q) × V + v`. The **count** of a class is the number of parts of that class that the tally judge counted. A class is **present** when its count is 1 or more.
+
+The **class order** is the order of the class index: kinds, then qualifiers, then verdicts, each by place. The label triple of a class `(k, q, v)` is (`kinds[k]`, `qualifiers[q]`, `verdicts[v]`). An **entry** of the presented list is one label triple: kind, qualifier and verdict. The stored definition reads an entry as one part (`MACHINE.md`, section 2).
+
+### 17.2 The projection
+
+The flags `keepKind` and `keepQualifier` of the rule set apply before the mode:
+
+- When `keepKind` is false, each class `(k, q, v)` is counted as the class `(0, q, v)`: the counts of the classes that differ only in `k` are added together. The kind of its entries is `kinds[0]`.
+- When `keepQualifier` is false, each class `(k, q, v)` is counted as `(k, 0, v)` in the same way, and the qualifier of its entries is `qualifiers[0]`.
+
+When a field is not kept, the places of that field are only 0, so a class in class order after the projection is `(k', q', v)` with `k'` from 0 to `K' − 1` and `q'` from 0 to `Q' − 1`, where `K'` is `K` when the kind is kept and `min(1, K)` when it is not, and `Q'` is the same for the qualifier. In the rest of this section, a class and its count are the class and the count after the projection.
+
+The class index of a class `(k', q', v)` after the projection is `(k' × Q' + q') × V + v`. With no projection, it is the class index of section 17.1. The count of a class after the projection is the sum of the counts that the projection adds together, computed in 256 bits: it does not wrap at 64 bits. For example, with `K = 2`, `Q = 5`, `V = 4` and `keepQualifier` false (section 18.4), `Q'` is 1, and the class `(1, 0, 1)` has the class index `(1 × 1 + 0) × 4 + 1 = 5`.
+
+### 17.3 The modes
+
+- **Capped** (`Capped`, with the cap `c`): for each present class in class order, `min(count, c)` entries, each the label triple of the class.
+- **Capped by the argument** (`CappedByArgument`): the same, with the copy's argument `a` (`STEPS.md` section 13.5) in place of `c`.
+- **Sorted** (`Sorted`): for each present class in class order, `count` entries.
+- **Binary counts** (`BinaryCounts`): the list of section 18.
+- **Listed order** (`Listed`, a rule set made with no declaration): one entry for each part, in the order of the parts list, with the label triple of the part's class. The projection does not apply. This is the list of `BundleJudgeV3`'s stepped route.
+
+The length of the presented list is `m`. In the capped modes and the sorted mode, `m` is the sum of the entries of each present class. With no present class, the list is empty and `m` is 0.
+
+**An example.** Let `K = 2`, `Q = 1`, `V = 4`, and let the counts be 5 of the class `(0, 0, 0)`, 2 of `(0, 0, 1)` and 1 of `(1, 0, 3)`, the parts of worked example 5 (section 18.3). Each entry below is written as its places `(k, q, v)`:
+
+- capped with `c` = 1: `(0, 0, 0)`, `(0, 0, 1)`, `(1, 0, 3)`; `m` = 3;
+- capped by the argument `a` = 2: `(0, 0, 0)` two times, `(0, 0, 1)` two times, `(1, 0, 3)`; `m` = 5;
+- sorted: `(0, 0, 0)` five times, `(0, 0, 1)` two times, `(1, 0, 3)`; `m` = 8;
+- capped with `c` = 1 and `keepKind` false: the classes become 5 of `(0, 0, 0)`, 2 of `(0, 0, 1)` and 1 of `(0, 0, 3)`, so `(0, 0, 0)`, `(0, 0, 1)`, `(0, 0, 3)`; `m` = 3.
+
+## 18. The binary-count encoding
+
+In the binary-count mode, the presented list holds the copy's argument (`STEPS.md` section 13.5) and the count of each present class as numbers in base 4. The tally judge runs the list with the entry `countsKey` of the rule set and the argument 0, because the list holds the copy's argument (`MACHINE.md`, section 7, gives an argument as a chain of successors, one step for each unit). The rule set has at least 2 kinds, 1 qualifier and 4 verdicts (section 16.3, check 6).
+
+### 18.1 A number
+
+A number `n`, from 0 to 2^256 − 1, is written as its base-4 digits, the most significant digit first, with no leading zero digit. The number 0 is the one digit 0. So `n` has `max(1, ceil(log4(n + 1)))` digits: 1 digit for 0 to 3, 2 digits for 4 to 15, and at most 128 digits.
+
+Each digit `d` (0 to 3) is one entry. Its places are `(0, 0, d)` when another digit of the same number follows it, and `(1, 0, d)` on the last digit of the number. So its labels are `kinds[0]` or `kinds[1]`, `qualifiers[0]` and `verdicts[d]`. The digits do not use the projection.
+
+For `n` above 0, with `s = ceil(bitlength(n) / 2)`, the digits are `d = (n >> (2t)) & 3` for `t` from `s − 1` down to 0.
+
+### 18.2 The list
+
+The list is the number `a`, the copy's argument, followed, for each present class in class order (after the projection, section 17.2), by the class's **header** and then the number `count`. The header of a class is one entry with the label triple of the class. The length of the list is `D(a)` plus, for each present class, `1 + D(count)`, where `D(n)` is the number of digits of `n`.
+
+A header and a digit are told apart only by their position in the list: the first entry is a digit of the argument; after the last digit of a number (an entry with kind place 1, at a digit's position) comes a header or the end of the list; after a header come the digits of its count. A header can have the same labels as a digit (worked example 5, entries 4 and 6).
+
+Two outcomes that the rule set reads as the same verdict give one class, so one header.
+
+### 18.3 Worked example 5
+
+`K = 2`, `Q = 1`, `V = 4`. The copy's argument is 6. The parts: 5 of the class `(0, 0, 0)`, 2 of `(0, 0, 1)` and 1 of `(1, 0, 3)`. In base 4, 6 is `12`, 5 is `11`, 2 is `2` and 1 is `1`. The list has 9 entries:
+
+| Entry | Places | What it is |
+| --- | --- | --- |
+| 1 | `(0, 0, 1)` | digit 1 of the argument, more digits follow |
+| 2 | `(1, 0, 2)` | digit 2 of the argument, the last |
+| 3 | `(0, 0, 0)` | the header of the class `(0, 0, 0)` |
+| 4 | `(0, 0, 1)` | digit 1 of 5, more digits follow |
+| 5 | `(1, 0, 1)` | digit 1 of 5, the last |
+| 6 | `(0, 0, 1)` | the header of the class `(0, 0, 1)`: the same labels as entry 4 |
+| 7 | `(1, 0, 2)` | digit 2 of 2, the last |
+| 8 | `(1, 0, 3)` | the header of the class `(1, 0, 3)` |
+| 9 | `(1, 0, 1)` | digit 1 of 1, the last |
+
+### 18.4 Worked example 6
+
+`K = 2`, `Q = 5`, `V = 4`, both fields kept. The copy's argument is 0. The parts, 1,001 in all: 1 of the class `(0, 1, 0)`, 600 of `(1, 0, 0)`, 100 of `(1, 0, 2)`, 250 of `(1, 2, 1)` and 50 of `(1, 3, 3)`. In base 4, 600 is `21120`, 100 is `1210`, 250 is `3322`, 50 is `302`, 1 is `1` and 0 is `0`. The list has 23 entries:
+
+| Entries | Places | What they are |
+| --- | --- | --- |
+| 1 | `(1, 0, 0)` | the argument 0 |
+| 2 and 3 | `(0, 1, 0)`, `(1, 0, 1)` | the header of the class `(0, 1, 0)`, then its count 1 |
+| 4 to 9 | `(1, 0, 0)`, then `(0, 0, 2)`, `(0, 0, 1)`, `(0, 0, 1)`, `(0, 0, 2)`, `(1, 0, 0)` | the header of the class `(1, 0, 0)`, then its count 600 |
+| 10 to 14 | `(1, 0, 2)`, then `(0, 0, 1)`, `(0, 0, 2)`, `(0, 0, 1)`, `(1, 0, 0)` | the header of the class `(1, 0, 2)`, then its count 100 |
+| 15 to 19 | `(1, 2, 1)`, then `(0, 0, 3)`, `(0, 0, 3)`, `(0, 0, 2)`, `(1, 0, 2)` | the header of the class `(1, 2, 1)`, then its count 250 |
+| 20 to 23 | `(1, 3, 3)`, then `(0, 0, 3)`, `(0, 0, 0)`, `(1, 0, 2)` | the header of the class `(1, 3, 3)`, then its count 50 |
+
+With `keepQualifier` false and the same parts, the classes become 1 of `(0, 0, 0)`, 600 of `(1, 0, 0)`, 250 of `(1, 0, 1)`, 100 of `(1, 0, 2)` and 50 of `(1, 0, 3)`, in this class order.

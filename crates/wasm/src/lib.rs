@@ -23,6 +23,19 @@
 //! | `rules_typecheck` | the groups of a form, in order | the type check's answer as JSON |
 //! | `rules_show` | groups | BendTT text |
 //! | `rules_evaluate` | entry key, argument (32 bytes, big-endian), the five run labels, the number of parts (4 bytes), three labels for each part, the groups, then optionally an empty field and the maximum number of steps (8 bytes, big-endian) | the status, result and steps as JSON |
+//! | `rules_tally_pack` | the id width, the kind width and the qualifier width (1 byte each), then one field for each part: the Pools contract (20 bytes), the pool id (32), the claim word (32), the kind place (4) and the qualifier place (4) | the packed parts and the length of one part as JSON |
+//! | `rules_tally_head` | the packed parts, the length of one part (4 bytes) | the parts head and the hash chain as JSON |
+//! | `rules_tally_decode` | the group of a declaration, its key (32 bytes) | the fields of the declaration, or the refusal code, as JSON |
+//! | `rules_tally_present` | the code of a rule set, the argument (32 bytes), the counters (8 bytes each, in one field) | the list of `Tally.present` as JSON |
+//! | `rules_tally_encode` | the same fields | the binary-count encoding as JSON |
+//! | `rules_tally_memo_key` | the evaluator (20 bytes), its code hash, the entry key, the argument and the five run labels (32 bytes each), the entries of the list (96 bytes each, in one field) | the memo key as JSON |
+//! | `rules_tally_plan` | the number of parts, the number of class words (8 bytes each), the gas table (136 bytes, as in the argument bytes of a copy), the gas limit (8 bytes), then optionally the parts of the largest read call that fitted at the measurement and the steps of the largest step call that fitted at every measured place of a run (each 8 bytes, or an empty field when the caller has no such number) | the call plan as JSON |
+//! | `rules_tally_words_max` | the code of a rule set; for a copy, then its argument (32 bytes), and then the number of its parts (8 bytes) when the caller has the parts | `C_r` and `w_max` of `STEPS.md` section 13.11 as JSON |
+//! | `rules_tally_first_step_gas` | the gas table (136 bytes), `w` (16 bytes), `m'` (8 bytes) | `F_1` of `STEPS.md` section 13.10 as JSON |
+//!
+//! The functions `rules_tally_*` are those of the crate `tally`
+//! (`STEPS.md` section 13, `FORMAT.md` sections 16 to 18). Each number of a
+//! plan, and each 256-bit number, is a text of decimal digits in the JSON.
 //!
 //! A label field of `rules_evaluate` is the byte 0 and a 32-byte label
 //! hash, or the byte 1 and the label's bytes.
@@ -144,6 +157,71 @@ pub extern "C" fn rules_show() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn rules_evaluate() -> u32 {
     call(evaluate)
+}
+
+/// `rules_tally_pack`: the widths and the parts.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn rules_tally_pack() -> u32 {
+    call(tally_pack)
+}
+
+/// `rules_tally_head`: packed parts and the length of one part.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn rules_tally_head() -> u32 {
+    call(tally_head)
+}
+
+/// `rules_tally_decode`: the group of a declaration and its key.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn rules_tally_decode() -> u32 {
+    call(tally_decode)
+}
+
+/// `rules_tally_present`: a rule set's code, the argument and the counters.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn rules_tally_present() -> u32 {
+    call(tally_present)
+}
+
+/// `rules_tally_encode`: a rule set's code, the argument and the counters.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn rules_tally_encode() -> u32 {
+    call(tally_encode)
+}
+
+/// `rules_tally_memo_key`: the inputs of a run.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn rules_tally_memo_key() -> u32 {
+    call(tally_memo_key)
+}
+
+/// `rules_tally_plan`: the size of a list, the class words, the gas table,
+/// the gas limit, and optionally the sizes of the largest measured calls.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn rules_tally_plan() -> u32 {
+    call(tally_plan)
+}
+
+/// `rules_tally_words_max`: a rule set's code, and for a copy its argument
+/// and the number of its parts.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn rules_tally_words_max() -> u32 {
+    call(tally_words_max)
+}
+
+/// `rules_tally_first_step_gas`: the gas table, `w` and `m'`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn rules_tally_first_step_gas() -> u32 {
+    call(tally_first_step_gas)
 }
 
 // ------------------------------------------------------------------ fields
@@ -371,6 +449,257 @@ pub fn evaluate(fs: &[&[u8]]) -> Result<Vec<u8>, String> {
     Ok(format!("{{\"status\":{},\"result\":{result},\"steps\":{steps}{decimal}}}", js(status.name())).into_bytes())
 }
 
+// ------------------------------------------------------------------ tally
+
+fn byte_field(b: &[u8], what: &str) -> Result<u8, String> {
+    match b {
+        [x] => Ok(*x),
+        _ => Err(format!("{what} is not 1 byte")),
+    }
+}
+
+fn u64_field(b: &[u8], what: &str) -> Result<u64, String> {
+    let a: [u8; 8] = b.try_into().map_err(|_| format!("{what} is not 8 bytes"))?;
+    Ok(u64::from_be_bytes(a))
+}
+
+fn address_field(b: &[u8], what: &str) -> Result<[u8; 20], String> {
+    b.try_into().map_err(|_| format!("{what} is not 20 bytes"))
+}
+
+fn places_json(p: &[[u32; 3]]) -> String {
+    list(p.iter().map(|[k, q, v]| format!("[{k},{q},{v}]")))
+}
+
+fn labels_json(l: &[[Key; 3]]) -> String {
+    list(l.iter().map(|e| list(e.iter().map(hex32))))
+}
+
+/// The decimal digits of a 256-bit number.
+fn decimal(n: &eval::U256) -> String {
+    let mut digits = Vec::new();
+    let mut x = n.0;
+    loop {
+        let mut rem = 0u32;
+        for b in x.iter_mut() {
+            let cur = (rem << 8) | u32::from(*b);
+            *b = (cur / 10) as u8;
+            rem = cur % 10;
+        }
+        digits.push(char::from(b'0' + rem as u8));
+        if x.iter().all(|&b| b == 0) {
+            break;
+        }
+    }
+    digits.iter().rev().collect()
+}
+
+/// Packs parts (`STEPS.md` section 13.6).
+pub fn tally_pack(fs: &[&[u8]]) -> Result<Vec<u8>, String> {
+    if fs.len() < 3 {
+        return Err("tally_pack takes at least 3 fields".to_string());
+    }
+    let (iw, kw, qw) = (
+        byte_field(fs[0], "the id width")?,
+        byte_field(fs[1], "the kind width")?,
+        byte_field(fs[2], "the qualifier width")?,
+    );
+    let mut parts = Vec::with_capacity(fs.len() - 3);
+    for (i, p) in fs[3..].iter().enumerate() {
+        if p.len() != 92 {
+            return Err(format!("part {i} is not 92 bytes"));
+        }
+        let mut id = [0u8; 32];
+        id.copy_from_slice(&p[20..52]);
+        parts.push(tally::PackedPart {
+            pools: address_field(&p[..20], "the Pools contract")?,
+            id: eval::U256(id),
+            claim: key_field(&p[52..84], "the claim word")?,
+            kind: u32::from_be_bytes([p[84], p[85], p[86], p[87]]),
+            qualifier: u32::from_be_bytes([p[88], p[89], p[90], p[91]]),
+        });
+    }
+    let packed = tally::pack(&parts, iw, kw, qw).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "{{\"packed\":{},\"partLen\":{}}}",
+        js(&format!("0x{}", form::hex(&packed))),
+        tally::part_len(iw, kw, qw)
+    )
+    .into_bytes())
+}
+
+/// The parts head and the hash chain of packed parts.
+pub fn tally_head(fs: &[&[u8]]) -> Result<Vec<u8>, String> {
+    want(fs, 2, "tally_head")?;
+    let len: [u8; 4] = fs[1].try_into().map_err(|_| "the length of one part is not 4 bytes".to_string())?;
+    let chain = tally::parts_chain(fs[0], u32::from_be_bytes(len) as usize).map_err(|e| e.to_string())?;
+    Ok(format!("{{\"partsHead\":{},\"chain\":{}}}", hex32(&chain[0]), list(chain.iter().map(hex32))).into_bytes())
+}
+
+/// Decodes a declaration (`FORMAT.md` section 16).
+pub fn tally_decode(fs: &[&[u8]]) -> Result<Vec<u8>, String> {
+    want(fs, 2, "tally_decode")?;
+    let key = key_field(fs[1], "the key")?;
+    let out = match tally::Declaration::decode(fs[0], key) {
+        Ok(d) => {
+            let r = &d.run_labels;
+            format!(
+                "{{\"accepted\":true,\"key\":{},\"entryKey\":{},\"countsKey\":{},\"mode\":{},\"modeName\":{},\"cap\":{},\"keepKind\":{},\"keepQualifier\":{},\"kindLabels\":{},\"qualifierLabels\":{},\"verdictLabels\":{},\"runLabels\":{{\"cell\":{},\"end\":{},\"record\":{},\"zero\":{},\"succ\":{}}}}}",
+                hex32(&d.key),
+                hex32(&d.entry_key),
+                hex32(&d.counts_key),
+                d.mode.number(),
+                js(d.mode.name()),
+                js(&decimal(&d.cap)),
+                d.keep_kind,
+                d.keep_qualifier,
+                list(d.kind_labels.iter().map(hex32)),
+                list(d.qualifier_labels.iter().map(hex32)),
+                list(d.verdict_labels.iter().map(hex32)),
+                hex32(&r.cell),
+                hex32(&r.end),
+                hex32(&r.record),
+                hex32(&r.zero),
+                hex32(&r.succ)
+            )
+        }
+        Err(tally::DeclError::Refused(code)) => format!("{{\"accepted\":false,\"code\":{code}}}"),
+        Err(e) => format!("{{\"accepted\":false,\"code\":null,\"message\":{}}}", js(&e.to_string())),
+    };
+    Ok(out.into_bytes())
+}
+
+/// The rule set, the argument and the counters of the fields of
+/// `tally_present` and `tally_encode`.
+fn tally_inputs(fs: &[&[u8]], what: &str) -> Result<(tally::RuleSet, eval::U256, Vec<u64>), String> {
+    want(fs, 3, what)?;
+    let rs = tally::RuleSet::from_code(fs[0]).map_err(|e| e.to_string())?;
+    let argument = eval::U256(key_field(fs[1], "the argument")?);
+    if !fs[2].len().is_multiple_of(8) {
+        return Err("the counters are not a whole number of 8-byte counters".to_string());
+    }
+    let counts = fs[2].chunks(8).map(|c| u64_field(c, "a counter")).collect::<Result<Vec<_>, _>>()?;
+    Ok((rs, argument, counts))
+}
+
+/// The list of Bend's `Tally.present` (`FORMAT.md` section 17).
+pub fn tally_present(fs: &[&[u8]]) -> Result<Vec<u8>, String> {
+    let (rs, argument, counts) = tally_inputs(fs, "tally_present")?;
+    let places = tally::present_places(&rs, &argument, &counts).map_err(|e| e.to_string())?;
+    let labels = tally::present(&rs, &argument, &counts).map_err(|e| e.to_string())?;
+    Ok(format!("{{\"places\":{},\"labels\":{}}}", places_json(&places), labels_json(&labels)).into_bytes())
+}
+
+/// The binary-count encoding (`FORMAT.md` section 18).
+pub fn tally_encode(fs: &[&[u8]]) -> Result<Vec<u8>, String> {
+    let (rs, argument, counts) = tally_inputs(fs, "tally_encode")?;
+    let places = tally::encode_counts_places(&rs, &argument, &counts).map_err(|e| e.to_string())?;
+    let labels = tally::encode_counts(&rs, &argument, &counts).map_err(|e| e.to_string())?;
+    Ok(format!("{{\"places\":{},\"labels\":{}}}", places_json(&places), labels_json(&labels)).into_bytes())
+}
+
+/// The memo key of a run (`STEPS.md` section 13.4).
+pub fn tally_memo_key(fs: &[&[u8]]) -> Result<Vec<u8>, String> {
+    want(fs, 10, "tally_memo_key")?;
+    let evaluator = address_field(fs[0], "the evaluator")?;
+    let code_hash = key_field(fs[1], "the code hash")?;
+    let entry = key_field(fs[2], "the entry key")?;
+    let argument = eval::U256(key_field(fs[3], "the argument")?);
+    let labels = eval::RunLabels {
+        cell: key_field(fs[4], "the label cell")?,
+        end: key_field(fs[5], "the label end")?,
+        record: key_field(fs[6], "the label record")?,
+        zero: key_field(fs[7], "the label zero")?,
+        succ: key_field(fs[8], "the label succ")?,
+    };
+    if !fs[9].len().is_multiple_of(96) {
+        return Err("the entries are not a whole number of 96-byte entries".to_string());
+    }
+    let mut entries = Vec::with_capacity(fs[9].len() / 96);
+    for e in fs[9].chunks(96) {
+        entries.push([
+            key_field(&e[..32], "a kind")?,
+            key_field(&e[32..64], "a qualifier")?,
+            key_field(&e[64..], "a verdict")?,
+        ]);
+    }
+    let key = tally::memo_key(&evaluator, &code_hash, &entry, &argument, &labels, &entries);
+    Ok(format!("{{\"key\":{}}}", hex32(&key)).into_bytes())
+}
+
+/// The call plan of a copy (`STEPS.md` section 13.10, "The thresholds that
+/// a tool sets"): 4 fields, or 6 with the sizes of the largest measured
+/// calls (fields 5 and 6: 8 bytes each, or empty for no such number).
+pub fn tally_plan(fs: &[&[u8]]) -> Result<Vec<u8>, String> {
+    if fs.len() != 4 && fs.len() != 6 {
+        return Err(format!("tally_plan takes 4 or 6 fields, and the input has {}", fs.len()));
+    }
+    let n = u64_field(fs[0], "the number of parts")?;
+    let words = u64_field(fs[1], "the number of class words")?;
+    let gas = tally::GasTable::from_bytes(fs[2]).ok_or("the gas table is not 136 bytes")?;
+    let limit = u64_field(fs[3], "the gas limit")?;
+    let optional = |i: usize, what: &str| -> Result<Option<u64>, String> {
+        match fs.get(i) {
+            Some(b) if !b.is_empty() => u64_field(b, what).map(Some),
+            _ => Ok(None),
+        }
+    };
+    let measured = tally::MeasuredCalls {
+        read_parts: optional(4, "the parts of the largest measured read call")?,
+        steps: optional(5, "the steps of the largest measured step call")?,
+    };
+    let p = tally::FeePlan::new(n, words, &gas, limit, &measured);
+    let out = format!(
+        "{{\"readCalls\":{},\"partsPerCall\":{},\"readCallMinParts\":{},\"stepsPerCallMax\":{},\"stepCallMinSteps\":{}}}",
+        js(&p.read_calls.to_string()),
+        js(&p.parts_per_call.to_string()),
+        js(&p.read_call_min_parts.to_string()),
+        js(&p.steps_per_call_max.to_string()),
+        js(&p.step_call_min_steps.to_string())
+    );
+    Ok(out.into_bytes())
+}
+
+/// `w_max` of a rule set or of a copy (`STEPS.md` section 13.11): the code
+/// of a rule set; for a copy, then its argument (32 bytes), and then the
+/// number of its parts (8 bytes) when the caller has the parts.
+pub fn tally_words_max(fs: &[&[u8]]) -> Result<Vec<u8>, String> {
+    if fs.is_empty() || fs.len() > 3 {
+        return Err(format!("tally_words_max takes 1 to 3 fields, and {} are given", fs.len()));
+    }
+    let rs = tally::RuleSet::from_code(fs[0]).map_err(|e| e.to_string())?;
+    let argument = match fs.get(1) {
+        Some(b) => Some(eval::U256(key_field(b, "the argument")?)),
+        None => None,
+    };
+    let parts = match fs.get(2) {
+        Some(b) => Some(u64_field(b, "the number of parts")?),
+        None => None,
+    };
+    let of = match &argument {
+        Some(argument) => tally::WordsOf::Copy { argument, parts },
+        None => tally::WordsOf::RuleSet,
+    };
+    let w = tally::answer_words_max(&rs, of);
+    Ok(format!(
+        "{{\"readingClasses\":{},\"wMax\":{}}}",
+        js(&tally::reading_classes(&rs).to_string()),
+        js(&w.to_string())
+    )
+    .into_bytes())
+}
+
+/// `F_1` of `STEPS.md` section 13.10: the gas table (136 bytes), `w` (16
+/// bytes) and `m'` (8 bytes).
+pub fn tally_first_step_gas(fs: &[&[u8]]) -> Result<Vec<u8>, String> {
+    want(fs, 3, "tally_first_step_gas")?;
+    let gas = tally::GasTable::from_bytes(fs[0]).ok_or("the gas table is not 136 bytes")?;
+    let w: [u8; 16] = fs[1].try_into().map_err(|_| "the number of words is not 16 bytes".to_string())?;
+    let m = u64_field(fs[2], "the number of checked entries")?;
+    let f = tally::first_step_gas(&gas, u128::from_be_bytes(w), m);
+    Ok(format!("{{\"f1\":{}}}", js(&decimal(&f))).into_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -569,5 +898,198 @@ mod tests {
     #[test]
     fn json_strings_are_escaped() {
         assert_eq!(js("a\"b\\c\n\u{1}"), "\"a\\\"b\\\\c\\n\\u0001\"");
+    }
+
+    #[test]
+    fn tally_pack_and_head() {
+        let mut part = vec![0x0au8; 20];
+        part.extend_from_slice(&eval::U256::from_u128(7).0);
+        part.extend_from_slice(&[0xcc; 32]);
+        part.extend_from_slice(&1u32.to_be_bytes());
+        part.extend_from_slice(&0u32.to_be_bytes());
+        let out = text(tally_pack(&[&[1], &[1], &[1], &part]).unwrap());
+        let packed = tally::pack(
+            &[tally::PackedPart {
+                pools: [0x0a; 20],
+                id: eval::U256::from_u128(7),
+                claim: [0xcc; 32],
+                kind: 1,
+                qualifier: 0,
+            }],
+            1,
+            1,
+            1,
+        )
+        .unwrap();
+        assert_eq!(out, format!("{{\"packed\":\"0x{}\",\"partLen\":55}}", form::hex(&packed)));
+        let head = text(tally_head(&[&packed, &55u32.to_be_bytes()]).unwrap());
+        let chain = tally::parts_chain(&packed, 55).unwrap();
+        assert!(head.starts_with(&format!("{{\"partsHead\":\"0x{}\"", form::hex(&chain[0]))), "{head}");
+        assert!(tally_pack(&[&[1], &[1], &[1], &part[1..]]).is_err());
+        assert!(tally_pack(&[&[0], &[1], &[1]]).is_err());
+    }
+
+    #[test]
+    fn tally_decode_refusals_and_plan() {
+        assert!(text(tally_decode(&[&[0x02], &[0u8; 32]]).unwrap()).starts_with("{\"accepted\":false,\"code\":null"));
+        let gas = tally::GasTable {
+            read_part: 23_192,
+            read_call: 81_051,
+            step: 2_572,
+            step_call: 192_695,
+            ..Default::default()
+        };
+        let out = text(
+            tally_plan(&[&1_377u64.to_be_bytes(), &2u64.to_be_bytes(), &gas.to_bytes(), &32_000_000u64.to_be_bytes()])
+                .unwrap(),
+        );
+        assert_eq!(
+            out,
+            "{\"readCalls\":\"2\",\"partsPerCall\":\"689\",\"readCallMinParts\":\"688\",\"stepsPerCallMax\":\"12366\",\"stepCallMinSteps\":\"6183\"}"
+        );
+        let out = text(
+            tally_plan(&[&1u64.to_be_bytes(), &2u64.to_be_bytes(), &gas.to_bytes(), &1_000u64.to_be_bytes()]).unwrap(),
+        );
+        // readCall 81,051 and stepCall 192,695 are more than 1,000: L 0 and
+        // L_s 0, and no refusal.
+        assert_eq!(
+            out,
+            "{\"readCalls\":\"1\",\"partsPerCall\":\"1\",\"readCallMinParts\":\"1\",\"stepsPerCallMax\":\"0\",\"stepCallMinSteps\":\"0\"}"
+        );
+        // The largest measured calls: L = min(1,376, 500) = 500, c_r = 3,
+        // 459 parts each; L_s = min(12,366, 4,000) = 4,000, threshold 2,000.
+        let out = text(
+            tally_plan(&[
+                &1_377u64.to_be_bytes(),
+                &2u64.to_be_bytes(),
+                &gas.to_bytes(),
+                &32_000_000u64.to_be_bytes(),
+                &500u64.to_be_bytes(),
+                &4_000u64.to_be_bytes(),
+            ])
+            .unwrap(),
+        );
+        assert_eq!(
+            out,
+            "{\"readCalls\":\"3\",\"partsPerCall\":\"459\",\"readCallMinParts\":\"459\",\"stepsPerCallMax\":\"4000\",\"stepCallMinSteps\":\"2000\"}"
+        );
+        // Two empty fields: no measured call, the plan of the 4 fields.
+        let out = text(
+            tally_plan(&[
+                &1_377u64.to_be_bytes(),
+                &2u64.to_be_bytes(),
+                &gas.to_bytes(),
+                &32_000_000u64.to_be_bytes(),
+                &[],
+                &[],
+            ])
+            .unwrap(),
+        );
+        assert!(out.starts_with("{\"readCalls\":\"2\",\"partsPerCall\":\"689\""), "{out}");
+        assert!(
+            tally_plan(&[&1u64.to_be_bytes(), &2u64.to_be_bytes(), &gas.to_bytes(), &1_000u64.to_be_bytes(), &[]])
+                .is_err()
+        );
+        assert_eq!(decimal(&eval::U256::ZERO), "0");
+        assert_eq!(decimal(&eval::U256::from_u128(1_500_000_000_000_000_000)), "1500000000000000000");
+    }
+
+    #[test]
+    fn tally_words_max_and_first_step_gas() {
+        let h = |s: &str| form::keccak256(s.as_bytes());
+        let rs = tally::RuleSet {
+            mode: tally::Mode::BinaryCounts,
+            keep_kind: true,
+            keep_qualifier: true,
+            reading_of: [0, 1, 2, 4],
+            lists: tally::LabelLists {
+                kinds: vec![h("K0"), h("K1")],
+                qualifiers: vec![h("Q0")],
+                verdicts: vec![h("V0"), h("V1"), h("V2"), h("V3")],
+            },
+            maps: tally::Maps::default(),
+            evaluator: [0xee; 20],
+            evaluator_code_hash: [0xcc; 32],
+            declaration: [0; 32],
+            entry_key: [1; 32],
+            counts_key: [2; 32],
+            cap: eval::U256::ZERO,
+            run_labels: eval::RunLabels { cell: [0; 32], end: [0; 32], record: [0; 32], zero: [0; 32], succ: [0; 32] },
+        };
+        let code = rs.code().unwrap();
+        let six = eval::U256::from_u128(6);
+        assert_eq!(text(tally_words_max(&[&code]).unwrap()), "{\"readingClasses\":\"6\",\"wMax\":\"163\"}");
+        assert_eq!(text(tally_words_max(&[&code, &six.0]).unwrap()), "{\"readingClasses\":\"6\",\"wMax\":\"100\"}");
+        assert_eq!(
+            text(tally_words_max(&[&code, &six.0, &8u64.to_be_bytes()]).unwrap()),
+            "{\"readingClasses\":\"6\",\"wMax\":\"10\"}"
+        );
+        assert!(tally_words_max(&[]).is_err());
+        assert!(tally_words_max(&[&code, &six.0[1..]]).is_err());
+        assert!(tally_words_max(&[&code, &six.0, &8u64.to_be_bytes(), &[]]).is_err());
+        let gas = tally::GasTable { begin: 361_000, answer_word: 22_100, step_call: 192_695, ..Default::default() };
+        assert_eq!(
+            text(tally_first_step_gas(&[&gas.to_bytes(), &3u128.to_be_bytes(), &0u64.to_be_bytes()]).unwrap()),
+            "{\"f1\":\"619995\"}"
+        );
+        assert!(tally_first_step_gas(&[&gas.to_bytes(), &3u64.to_be_bytes(), &0u64.to_be_bytes()]).is_err());
+    }
+
+    #[test]
+    fn tally_present_encode_and_memo_key() {
+        let h = |s: &str| form::keccak256(s.as_bytes());
+        let labels =
+            eval::RunLabels { cell: h("Con"), end: h("Nil"), record: h("Row"), zero: h("Zero"), succ: h("Succ") };
+        let rs = tally::RuleSet {
+            mode: tally::Mode::BinaryCounts,
+            keep_kind: true,
+            keep_qualifier: true,
+            reading_of: [0; 4],
+            lists: tally::LabelLists {
+                kinds: vec![h("K0"), h("K1")],
+                qualifiers: vec![h("Q0")],
+                verdicts: vec![h("V0"), h("V1"), h("V2"), h("V3")],
+            },
+            maps: tally::Maps::default(),
+            evaluator: [0xee; 20],
+            evaluator_code_hash: [0xcc; 32],
+            declaration: [0; 32],
+            entry_key: [1; 32],
+            counts_key: [2; 32],
+            cap: eval::U256::ZERO,
+            run_labels: labels,
+        };
+        let code = rs.code().unwrap();
+        let mut counts = Vec::new();
+        for c in [5u64, 2, 0, 0, 0, 0, 0, 1] {
+            counts.extend_from_slice(&c.to_be_bytes());
+        }
+        let six = eval::U256::from_u128(6);
+        let out = text(tally_encode(&[&code, &six.0, &counts]).unwrap());
+        assert!(
+            out.starts_with("{\"places\":[[0,0,1],[1,0,2],[0,0,0],[0,0,1],[1,0,1],[0,0,1],[1,0,2],[1,0,3],[1,0,1]],"),
+            "{out}"
+        );
+        let out = text(tally_present(&[&code, &six.0, &counts]).unwrap());
+        assert!(
+            out.starts_with("{\"places\":[[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,1],[0,0,1],[1,0,3]],"),
+            "{out}"
+        );
+        let list = tally::encode_counts(&rs, &six, &[5, 2, 0, 0, 0, 0, 0, 1]).unwrap();
+        let entries: Vec<u8> = list.iter().flat_map(|e| e.iter().flatten().copied()).collect();
+        let fields: [&[u8]; 10] = [
+            &[0xee; 20],
+            &[0xcc; 32],
+            &[2; 32],
+            &[0; 32],
+            &labels.cell,
+            &labels.end,
+            &labels.record,
+            &labels.zero,
+            &labels.succ,
+            &entries,
+        ];
+        let want = tally::memo_key(&[0xee; 20], &[0xcc; 32], &[2; 32], &eval::U256::ZERO, &labels, &list);
+        assert_eq!(text(tally_memo_key(&fields).unwrap()), format!("{{\"key\":\"0x{}\"}}", form::hex(&want)));
     }
 }

@@ -54,6 +54,12 @@ impl Node {
         self.calls.lock().expect("the list of requests").iter().map(|(m, _)| m.clone()).collect()
     }
 
+    /// The parameters of each request of `method` so far, in order.
+    pub fn params_of(&self, method: &str) -> Vec<Vec<Value>> {
+        let calls = self.calls.lock().expect("the list of requests");
+        calls.iter().filter(|(m, _)| m == method).map(|(_, p)| p.clone()).collect()
+    }
+
     /// The method and the block argument ([`block_of`]) of each request so
     /// far of `eth_call`, `eth_getCode` and `eth_estimateGas`, in order.
     pub fn blocks(&self) -> Vec<(String, Option<String>)> {
@@ -102,8 +108,12 @@ fn serve(stream: TcpStream, handler: &Handler, calls: &Calls) {
             Value::Array(list) => Value::Array(list.iter().map(|r| answer(r, handler, calls)).collect()),
             r => answer(r, handler, calls),
         };
-        let (status, text) = if unanswered(&answer) {
+        let (status, text) = if has_code(&answer, CLOSED) {
+            return;
+        } else if has_code(&answer, NO_ANSWER) {
             ("500 Internal Server Error", String::new())
+        } else if has_code(&answer, NOT_JSON) {
+            ("200 OK", "<html>".to_string())
         } else {
             ("200 OK", answer.to_string())
         };
@@ -163,9 +173,27 @@ pub fn no_answer() -> (i64, String, Option<String>) {
     (NO_ANSWER, String::new(), None)
 }
 
-/// Whether `answer`, or one answer of the batch `answer`, is [`no_answer`].
-fn unanswered(answer: &Value) -> bool {
-    let one = |a: &Value| a["error"]["code"].as_i64() == Some(NO_ANSWER);
+/// The error codes of [`closed`] and of [`not_json`], which no other answer
+/// of the tests uses.
+const CLOSED: i64 = i64::MIN + 1;
+const NOT_JSON: i64 = i64::MIN + 2;
+
+/// As [`no_answer`], but the stand-in node closes the connection and sends
+/// nothing.
+pub fn closed() -> (i64, String, Option<String>) {
+    (CLOSED, String::new(), None)
+}
+
+/// As [`no_answer`], but the stand-in node sends the HTTP status 200 with a
+/// body that is not JSON.
+pub fn not_json() -> (i64, String, Option<String>) {
+    (NOT_JSON, String::new(), None)
+}
+
+/// Whether `answer`, or one answer of the batch `answer`, is an error with
+/// the code `code`.
+fn has_code(answer: &Value, code: i64) -> bool {
+    let one = |a: &Value| a["error"]["code"].as_i64() == Some(code);
     match answer {
         Value::Array(list) => list.iter().any(one),
         a => one(a),

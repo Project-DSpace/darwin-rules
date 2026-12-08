@@ -7,8 +7,8 @@ use alloy::signers::local::PrivateKeySigner;
 use alloy::sol_types::{Panic, Revert, SolError, SolInterface};
 use anyhow::{Result, anyhow, bail};
 
-use crate::abi::{IBundleJudgeV3, IFormEvaluator, IFormStore, IPools};
-use crate::chain::{Called, Chain};
+use crate::abi::{IBundleJudgeV3, IFormEvaluator, IFormStore, IPools, ITallyFactory, ITallyJudge, IVerdictMemo};
+use crate::chain::{CallFailure, Called, Chain};
 
 /// How a command may send. It has no `Debug`, so that no format of it can
 /// show the key.
@@ -133,9 +133,9 @@ pub async fn run_explained(
     let from = sending.sender();
     let returned = match chain.simulate(from, to, &data).await? {
         Ok(out) => out,
-        Err(revert) => match explain(&revert) {
-            Some(more) => bail!("the simulation reverts: {}. {more}", describe(&revert)),
-            None => bail!("the simulation reverts: {}", describe(&revert)),
+        Err(failure) => match explain(&failure.revert) {
+            Some(more) => bail!("the simulation reverts: {}. {more}", describe_failure(&failure)),
+            None => bail!("the simulation reverts: {}", describe_failure(&failure)),
         },
     };
     check(&returned)?;
@@ -144,7 +144,7 @@ pub async fn run_explained(
         (None, Some(g)) => sending.limit(g)?,
         (None, None) => match chain.estimate(from, to, &data).await? {
             Ok(g) => sending.limit(g)?,
-            Err(revert) => bail!("the gas estimate reverts: {}", describe(&revert)),
+            Err(failure) => bail!("the gas estimate reverts: {}", describe_failure(&failure)),
         },
     };
     if !sending.send {
@@ -195,14 +195,16 @@ impl std::error::Error for MinedRevert {}
 /// What happened to a mined transaction that reverted: it ran out of gas at
 /// its gas limit (it used all of it), or it reverted with gas left, and then
 /// what the call gives when it is simulated again (`again`). A reverted
-/// transaction changes no state, so the text says that sending again is
+/// transaction changes no state, so the text states that sending again is
 /// safe.
 pub fn reverted(hash: B256, gas_limit: u64, gas_used: u64, again: Option<&Called>) -> String {
     let what = if gas_used >= gas_limit {
         format!("it ran out of gas at its gas limit {gas_limit} (gas used {gas_used})")
     } else {
         let now = match again {
-            Some(Err(revert)) => format!("simulated again at the latest block, the call reverts: {}", describe(revert)),
+            Some(Err(failure)) => {
+                format!("simulated again at the latest block, the call reverts: {}", describe_failure(failure))
+            }
             Some(Ok(_)) => "simulated again at the latest block, the call passes: the state that made it revert changed after the block".to_string(),
             None => "the revert data is not known".to_string(),
         };
@@ -213,6 +215,15 @@ pub fn reverted(hash: B256, gas_limit: u64, gas_used: u64, again: Option<&Called
     format!(
         "transaction {hash:#x} was mined and reverted: {what}. A reverted transaction changes nothing on the chain, so sending again is safe"
     )
+}
+
+/// The cause of a failed call: the error in its revert data ([`describe`]),
+/// or, when it has no revert data, the node's message.
+pub fn describe_failure(failure: &CallFailure) -> String {
+    if failure.revert.is_empty() {
+        return format!("no revert data; the node's message: {}", failure.message);
+    }
+    describe(&failure.revert)
 }
 
 /// The name and the values of the error in revert data, or its bytes in
@@ -240,6 +251,18 @@ pub fn describe(data: &[u8]) -> String {
     if let Ok(e) = IPools::IPoolsErrors::abi_decode(data) {
         return format!("{e:?}");
     }
+    // The errors that only a tally copy, the tally factory or a verdict
+    // memo give. An error with the selector of an error of `IBundleJudgeV3`
+    // has its name above.
+    if let Ok(e) = ITallyJudge::ITallyJudgeErrors::abi_decode(data) {
+        return format!("{e:?}");
+    }
+    if let Ok(e) = ITallyFactory::ITallyFactoryErrors::abi_decode(data) {
+        return format!("{e:?}");
+    }
+    if let Ok(e) = IVerdictMemo::IVerdictMemoErrors::abi_decode(data) {
+        return format!("{e:?}");
+    }
     if let Ok(r) = Revert::abi_decode(data) {
         return format!("Error({:?})", r.reason);
     }
@@ -253,6 +276,22 @@ pub fn describe(data: &[u8]) -> String {
 mod tests {
     use super::*;
     use alloy::primitives::U256;
+
+    #[test]
+    fn tally_errors_have_names() {
+        let d = ITallyJudge::NotACopy {}.abi_encode();
+        assert!(describe(&d).contains("NotACopy"));
+        let d = ITallyJudge::NoSuchEntry { index: U256::from(7) }.abi_encode();
+        assert!(describe(&d).contains("NoSuchEntry"));
+        let d = ITallyFactory::BadArgs { code: 2 }.abi_encode();
+        assert!(describe(&d).contains("BadArgs"));
+        // A memo's KeyRunning, inside the copy's EvaluatorFailed, has its
+        // name.
+        let inner = IVerdictMemo::KeyRunning { key: alloy::primitives::B256::repeat_byte(2) }.abi_encode();
+        let d = ITallyJudge::EvaluatorFailed { data: inner.into() }.abi_encode();
+        let s = describe(&d);
+        assert!(s.contains("EvaluatorFailed") && s.contains("KeyRunning"), "{s}");
+    }
 
     #[test]
     fn known_errors_have_names() {
@@ -359,6 +398,51 @@ mod tests {
         }
     }
 
+    /// A simulation or an estimate that fails with no revert data: the error
+    /// gives the node's message.
+    #[test]
+    fn a_failure_with_no_revert_data_gives_the_message_of_the_node() {
+        for (fails, what) in [("eth_call", "the simulation"), ("eth_estimateGas", "the gas estimate")] {
+            let node = crate::mock::Node::start(move |method, _| match method {
+                "eth_chainId" => Ok(crate::mock::quantity(1)),
+                m if m == fails => Err((-32000, "invalid opcode: INVALID".to_string(), None)),
+                "eth_call" => Ok(crate::mock::hex(&[])),
+                m => Err(crate::mock::no_method(m)),
+            });
+            let e = crate::chain::block_on(async {
+                let chain = crate::chain::connect(&node.url).await?;
+                run(&chain, &Sending::default(), Address::repeat_byte(0x22), Bytes::from(vec![1, 2, 3, 4]), None).await
+            })
+            .unwrap_err();
+            assert_eq!(
+                e.to_string(),
+                format!(
+                    "{what} reverts: no revert data; the node's message: server returned an error response: error code -32000: invalid opcode: INVALID"
+                )
+            );
+        }
+    }
+
+    /// A simulation or an estimate that fails with revert data and a message
+    /// that does not name a revert: the error gives the revert data.
+    #[test]
+    fn a_failure_with_revert_data_gives_it_whatever_the_message_of_the_node() {
+        for (fails, what) in [("eth_call", "the simulation"), ("eth_estimateGas", "the gas estimate")] {
+            let node = crate::mock::Node::start(move |method, _| match method {
+                "eth_chainId" => Ok(crate::mock::quantity(1)),
+                m if m == fails => Err((3, "execution error".to_string(), Some("0x1234".to_string()))),
+                "eth_call" => Ok(crate::mock::hex(&[])),
+                m => Err(crate::mock::no_method(m)),
+            });
+            let e = crate::chain::block_on(async {
+                let chain = crate::chain::connect(&node.url).await?;
+                run(&chain, &Sending::default(), Address::repeat_byte(0x22), Bytes::from(vec![1, 2, 3, 4]), None).await
+            })
+            .unwrap_err();
+            assert_eq!(e.to_string(), format!("{what} reverts: 0x1234"));
+        }
+    }
+
     #[test]
     fn a_mined_revert_says_what_happened() {
         let h = B256::repeat_byte(0xab);
@@ -366,9 +450,18 @@ mod tests {
         assert!(s.contains("ran out of gas at its gas limit 900000"), "{s}");
         assert!(s.contains("sending again is safe"), "{s}");
         assert!(s.contains(&format!("{h:#x}")), "{s}");
-        let again: Called = Err(IBundleJudgeV3::WrongPhase { now_: 3 }.abi_encode().into());
+        let failure =
+            |revert: Vec<u8>| CallFailure { revert: revert.into(), message: "error code 3: failed".to_string() };
+        let again: Called = Err(failure(IBundleJudgeV3::WrongPhase { now_: 3 }.abi_encode()));
         let s = reverted(h, 900_000, 40_000, Some(&again));
         assert!(s.contains("did not run out of gas") && s.contains("WrongPhase"), "{s}");
+        assert!(!s.contains("failed"), "{s}");
+        // With no revert data, the node's message.
+        let s = reverted(h, 900_000, 40_000, Some(&Err(failure(vec![]))));
+        assert!(
+            s.contains("the call reverts: no revert data; the node's message: error code 3: failed. A reverted"),
+            "{s}"
+        );
         assert!(s.contains("sending again is safe"), "{s}");
         let s = reverted(h, 900_000, 40_000, None);
         assert!(s.contains("not known") && s.contains("sending again is safe"), "{s}");

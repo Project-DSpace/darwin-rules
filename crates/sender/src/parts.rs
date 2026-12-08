@@ -9,7 +9,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use crate::abi::{Part, PartView};
-use crate::config::{part_from_json, part_to_json, part_words};
+use crate::config::{FilePart, file_part_from_json, part_from_json, part_to_json, part_words};
 
 /// `keccak256(abi.encode(part, next))`: one link of the hash chain.
 pub fn link(part: &Part, next: B256) -> B256 {
@@ -82,8 +82,8 @@ impl Known {
         let hashes = prefix_hashes(&parts, after);
         if hashes[0] != parts_head {
             bail!(
-                "the {} published parts and the publish cursor's hash give {:#x}, and the instance's partsHead is {parts_head:#x}",
-                parts.len(),
+                "the {} and the publish cursor's hash give {:#x}, and the instance's partsHead is {parts_head:#x}",
+                crate::counted_after_the(parts.len(), "published part", "published parts"),
                 hashes[0]
             );
         }
@@ -133,21 +133,62 @@ pub fn from_published(logs: &[(U256, Part)]) -> Result<Vec<Part>> {
 
 /// Reads a parts file (`STEPS.md`, section 4.2): a JSON object whose member
 /// `parts` is a list of parts. A member `partsHead`, when present, must be
-/// the head of the list.
+/// the head of the list. Each part has the 32-byte words `kind` and
+/// `qualifier`; a part with the word `null` is refused. The members
+/// `kindPlace` and `qualifierPlace` of a parts file of a tally copy are not
+/// read here, as no member other than those of section 4.2 is.
 pub fn read_file(path: &Path) -> Result<Vec<Part>> {
-    let text = std::fs::read_to_string(path).with_context(|| format!("reading the parts file {}", path.display()))?;
-    let v: Value = serde_json::from_str(&text).with_context(|| format!("{} is not JSON", path.display()))?;
-    let list =
-        v.get("parts").and_then(Value::as_array).ok_or_else(|| anyhow!("{} has no list \"parts\"", path.display()))?;
-    let parts =
-        list.iter().enumerate().map(|(i, p)| part_from_json(p, &format!("parts[{i}]"))).collect::<Result<Vec<_>>>()?;
-    if let Some(h) = v.get("partsHead") {
-        let given = crate::config::json_b256(h, "partsHead")?;
-        if given != head(&parts) {
-            bail!("the partsHead of {} is not the head of its parts", path.display());
-        }
+    let (list, given) = read_json(path)?;
+    let parts = list
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if p.get("kind").is_some_and(Value::is_null) || p.get("qualifier").is_some_and(Value::is_null) {
+                bail!(
+                    "parts[{i}] of {} has the word null as its kind or qualifier: each part of a parts file of a BundleJudgeV3 has 32-byte words kind and qualifier",
+                    path.display()
+                );
+            }
+            part_from_json(p, &format!("parts[{i}]"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if let Some(given) = given
+        && given != head(&parts)
+    {
+        bail!("the partsHead of {} is not the head of its parts", path.display());
     }
     Ok(parts)
+}
+
+/// The list `parts` of a parts file, and its member `partsHead` when it has
+/// one, with no check of that head.
+fn read_json(path: &Path) -> Result<(Vec<Value>, Option<B256>)> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("reading the parts file {}", path.display()))?;
+    let v: Value = serde_json::from_str(&text).with_context(|| format!("{} is not JSON", path.display()))?;
+    let list = v
+        .get("parts")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow!("{} has no list \"parts\"", path.display()))?
+        .clone();
+    let given = v.get("partsHead").map(|h| crate::config::json_b256(h, "partsHead")).transpose()?;
+    Ok((list, given))
+}
+
+/// Reads the parts of a parts file (`STEPS.md`, sections 4.2 and 13.12),
+/// and its member `partsHead` when it has one, with no check of that head.
+/// Each part has its words `kind` and `qualifier`, each of which may be
+/// `null`, and its places `kindPlace` and `qualifierPlace` when it has both
+/// ([`file_part_from_json`]). A tally copy has another hash chain (section
+/// 13.6), so its caller checks the head ([`crate::tally::from_file`]);
+/// [`read_file`] reads the file for a `BundleJudgeV3`.
+pub fn read_list(path: &Path) -> Result<(Vec<FilePart>, Option<B256>)> {
+    let (list, given) = read_json(path)?;
+    let parts = list
+        .iter()
+        .enumerate()
+        .map(|(i, p)| file_part_from_json(p, &format!("parts[{i}]")))
+        .collect::<Result<Vec<_>>>()?;
+    Ok((parts, given))
 }
 
 /// A parts file as JSON, with the head of the list.
@@ -241,6 +282,13 @@ mod tests {
         assert!(!known.whole);
         assert_eq!(known.hashes, h[..3].to_vec());
         assert!(Known::prefix(parts[..2].to_vec(), h[3], h[0]).is_err());
+        let refused = |n: usize| Known::prefix(parts[..n].to_vec(), h[3], h[0]).unwrap_err().to_string();
+        assert!(refused(1).starts_with("the published part and the publish cursor's hash give 0x"), "{}", refused(1));
+        assert!(
+            refused(2).starts_with("the 2 published parts and the publish cursor's hash give 0x"),
+            "{}",
+            refused(2)
+        );
         let all = Known::prefix(parts.clone(), B256::ZERO, h[0]).unwrap();
         assert!(all.whole);
         let none = Known::prefix(vec![], h[0], h[0]).unwrap();
@@ -269,6 +317,61 @@ mod tests {
         v["partsHead"] = json!(format!("{:#x}", B256::repeat_byte(1)));
         std::fs::write(&path, v.to_string()).unwrap();
         assert!(read_file(&path).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_part_of_a_copy_file_has_its_words_or_null_and_both_places() {
+        let p = part(1);
+        let base = part_to_json(&p);
+        // Words only: the part as today.
+        let read = file_part_from_json(&base, "p").unwrap();
+        assert_eq!(read.words(), Some(p.clone()));
+        assert_eq!(read.places, None);
+        // Both places, and the word kind null: read, with no word.
+        let mut v = base.clone();
+        v["kind"] = Value::Null;
+        v["kindPlace"] = json!(2);
+        v["qualifierPlace"] = json!(0);
+        let read = file_part_from_json(&v, "p").unwrap();
+        assert_eq!(read.places, Some((2, 0)));
+        assert_eq!(read.kind, None);
+        assert_eq!(read.qualifier, Some(p.qualifier));
+        assert_eq!(read.words(), None);
+        // The word null without both places is refused.
+        let mut w = base.clone();
+        w["qualifier"] = Value::Null;
+        assert!(file_part_from_json(&w, "p").is_err());
+        w["kindPlace"] = json!(1);
+        // Only one of the two places is refused.
+        assert!(file_part_from_json(&w, "p").is_err());
+        let mut w = base.clone();
+        w["qualifierPlace"] = json!(1);
+        assert!(file_part_from_json(&w, "p").is_err());
+        // A place above 2^32 − 1, or a place that is not a JSON number, is
+        // refused.
+        let mut w = base.clone();
+        w["kindPlace"] = json!(4_294_967_296u64);
+        w["qualifierPlace"] = json!(0);
+        assert!(file_part_from_json(&w, "p").is_err());
+        w["kindPlace"] = json!("1");
+        assert!(file_part_from_json(&w, "p").is_err());
+        w["kindPlace"] = json!(4_294_967_295u64);
+        assert_eq!(file_part_from_json(&w, "p").unwrap().places, Some((u32::MAX, 0)));
+        // A BundleJudgeV3 file keeps refusing a part with the word null.
+        let dir = std::env::temp_dir().join(format!("rules-parts-null-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("parts.json");
+        std::fs::write(&path, json!({ "parts": [v] }).to_string()).unwrap();
+        assert!(read_file(&path).is_err());
+        assert_eq!(read_list(&path).unwrap().0.len(), 1);
+        // A BundleJudgeV3 file reads a part with both words and only one of
+        // the places, and ignores the place.
+        let mut one = base.clone();
+        one["kindPlace"] = json!(1);
+        std::fs::write(&path, json!({ "parts": [one] }).to_string()).unwrap();
+        assert_eq!(read_file(&path).unwrap(), vec![p.clone()]);
+        assert!(read_list(&path).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

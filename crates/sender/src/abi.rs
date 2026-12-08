@@ -1,5 +1,6 @@
 //! The ABI fragments that the step sender uses: the calls, views, events
-//! and errors of `STEPS.md`, and the two gas views of the gas information
+//! and errors of `STEPS.md` (`BundleJudgeV3` in sections 1 to 12, the tally
+//! judge in section 13), and the two gas views of the gas information
 //! contract of an Arbitrum chain (`IArbGasInfo`), and no others.
 //!
 //! Enum values are written as `uint8`, which is how the ABI encodes an
@@ -157,6 +158,115 @@ sol! {
         function token() external view returns (address);
     }
 
+    /// A parent pool that a settling call of a tally copy names
+    /// (`STEPS.md`, section 13.7).
+    struct Parent {
+        address pools;
+        uint256 id;
+    }
+
+    /// Where a tally copy stands: its `progress()` (`STEPS.md`, section
+    /// 13.8).
+    struct TallyProgress {
+        uint256 published;
+        bytes32 publishCursor;
+        uint256 read;
+        bytes32 readCursor;
+        bool frozen;
+        uint256 m;
+        uint8 route;
+        uint8 run;
+        uint256 steps;
+        uint8 cause;
+        uint256 causeIndex;
+    }
+
+    /// A record of a verdict memo (`STEPS.md`, section 13.4).
+    struct Record {
+        bool recorded;
+        uint8 status;
+        bytes32 result;
+        uint256 steps;
+    }
+
+    /// The calls, views, events and errors of a tally copy that the step
+    /// sender uses and that `IBundleJudgeV3` above does not give with the
+    /// same signature (`STEPS.md`, sections 13.7 to 13.9). `step`,
+    /// `forward`, the fund calls and views, `token`, `phase`, `verdict`,
+    /// `reasons`, `feeTo` and `snapshotHash`, and the events `Stepped`,
+    /// `Ended`, `Forwarded`, `Funded`, `StepPaid` and `Withdrawn` have the
+    /// signatures of `IBundleJudgeV3`.
+    interface ITallyJudge {
+        event PartsPublished(uint256 indexed start, bytes chunk);
+        event PartsRead(uint256 indexed start, uint256 count, bytes outcomes);
+        event Frozen(uint256 m, bytes32 listHash);
+        event Settled(
+            address indexed sender,
+            uint8 route,
+            uint256 m,
+            bytes32 listHash,
+            bytes32 memoKey,
+            uint256 steps,
+            uint8 status
+        );
+        event ForwardSkipped(address indexed pools, uint256 indexed id, uint8 why);
+        event Paid(bytes32 indexed key, address indexed to, uint8 why, uint256 amount);
+
+        error NotACopy();
+        error WrongPhase(uint8 now_);
+        error NotThisJudge();
+        error NotThisClaim();
+        error NotDecided();
+        error BadChunk();
+        error ChunkMismatch(uint256 cursor);
+        error AllRead();
+        error NotAllRead();
+        error NotFrozen();
+        error NoSuchEntry(uint256 index);
+        error WrongEvaluatorCode();
+        error EvaluatorDelegated();
+        error EvaluatorFailed(bytes data);
+        error NoShares();
+
+        function publishParts(bytes calldata chunk, bytes32 tail) external;
+        function readParts(bytes calldata chunk, bytes32 tail, bool settle, Parent[] calldata parents) external;
+        function settle(Parent[] calldata parents) external;
+        function argsHash() external view returns (bytes32);
+        function memo() external view returns (address);
+        function progress() external view returns (TallyProgress memory);
+        function firstStepFound() external view returns (bool);
+        function tally() external view returns (uint64[] memory counts);
+        function presented() external view returns (bytes32[3][] memory list);
+    }
+
+    /// The views, event and errors of the tally factory that the step
+    /// sender uses (`STEPS.md`, section 13.2).
+    interface ITallyFactory {
+        event Created(address indexed copy, address indexed ruleSet, bytes32 indexed content);
+
+        error NoCode(address account);
+        error NotStored(bytes32 key);
+        error BadDeclaration(uint8 code);
+        error LabelNotInDeclaration(bytes32 label);
+        error BadMaps(uint8 code);
+        error NotARuleSet(address ruleSet);
+        error BadArgs(uint8 code);
+
+        function implementation() external view returns (address);
+        function memoOf(address evaluator, bytes32 codeHash) external view returns (address);
+        function isRuleSet(address ruleSet) external view returns (bool);
+        function addressOf(bytes calldata args) external view returns (address);
+    }
+
+    /// The view, event and errors of a verdict memo that the step sender
+    /// uses (`STEPS.md`, section 13.4).
+    interface IVerdictMemo {
+        event Recorded(bytes32 indexed key, uint8 status, bytes32 result, uint256 steps);
+        error WrongEvaluatorCode();
+        error KeyRunning(bytes32 key);
+        function recordOf(bytes32 key) external view returns (Record memory);
+    }
+
     interface IPools {
         event PoolOpened(
             uint256 indexed id,
@@ -222,8 +332,34 @@ pub const END_CAUSES: [&str; 8] =
 pub const OUTCOMES: [&str; 4] = ["None", "Yes", "No", "Void"];
 /// The names of a pool's stages, by number.
 pub const STAGES: [&str; 5] = ["Open", "Locked", "Unopposed", "Ruled", "TimedOut"];
-/// The names of `PaidFor`, by number.
-pub const PAID_FOR: [&str; 3] = ["PartsRead", "EvalSteps", "Forward"];
+/// The names of `PaidFor`, by number: the three of `BundleJudgeV3`, then
+/// the fee units of a tally copy (`STEPS.md`, section 13.10). Numbers 0 to
+/// 2 have the same meaning for both judges.
+pub const PAID_FOR: [&str; 14] = [
+    "PartsRead",
+    "EvalSteps",
+    "Forward",
+    "ReadCall",
+    "ClassWordTouched",
+    "ClassWordFirst",
+    "Begin",
+    "AnswerWords",
+    "StepCall",
+    "Evaluate",
+    "EvaluateSteps",
+    "MemoHit",
+    "ForwardInCall",
+    "MemoCheck",
+];
+/// The names of the routes of the run of a tally copy (`progress().route`
+/// and `Settled.route`), by number.
+pub const TALLY_ROUTES: [&str; 4] = ["None", "Evaluate", "MemoHit", "Steps"];
+/// The route `Steps` of a tally copy: `begin` has run.
+pub const TALLY_ROUTE_STEPS: u8 = 3;
+/// The names of `why` of `ForwardSkipped`, by number.
+pub const SKIP_REASONS: [&str; 3] = ["NotAParent", "RuleFailed", "NotFinal"];
+/// `RunStatus.Value`.
+pub const RUN_VALUE: u8 = 3;
 
 /// The phase `Final`.
 pub const PHASE_FINAL: u8 = 3;

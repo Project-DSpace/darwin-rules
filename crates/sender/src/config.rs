@@ -74,9 +74,14 @@ pub fn config_call() -> Vec<u8> {
     selector("config()").to_vec()
 }
 
+/// The selector of `BundleJudgeV3Factory.addressOf(ConfigV3)`, as the compiled contract has it.
+#[cfg(test)]
+pub const ADDRESS_OF_SELECTOR: [u8; 4] = [0x04, 0x40, 0x7c, 0x65];
+
 /// The calldata of the factory's view `addressOf(c)`.
 pub fn address_of_call(c: &ConfigV3) -> Vec<u8> {
-    let mut out = selector(&format!("addressOf{CONFIG_TUPLE}")).to_vec();
+    // The function has one argument, the configuration struct, so its signature has the tuple inside the argument list.
+    let mut out = selector(&format!("addressOf({CONFIG_TUPLE})")).to_vec();
     out.extend_from_slice(&c.abi_encode());
     out
 }
@@ -443,6 +448,17 @@ pub fn parse_u256(s: &str) -> Result<U256> {
     Ok(U256::from_be_bytes(n.0))
 }
 
+/// A pool from `<pools address>:<pool id>`, the form of the flags
+/// `--forward` and `--parent`: an address of `0x` and 40 hex digits, a
+/// colon, and the id in decimal digits or `0x` and hex digits. `flag` names
+/// the flag in an error.
+pub fn parse_pool_pair(s: &str, flag: &str) -> Result<(Address, U256)> {
+    let (p, id) = s.split_once(':').ok_or_else(|| anyhow!("{flag} takes <pools address>:<pool id>, not {s:?}"))?;
+    let pools = parse_address(p).with_context(|| format!("reading {flag}"))?;
+    let id = parse_u256(id).with_context(|| format!("reading {flag}"))?;
+    Ok((pools, id))
+}
+
 fn json_address(v: &Value, name: &str) -> Result<Address> {
     let s = v.as_str().ok_or_else(|| anyhow!("{name} must be a string of 0x and 40 hex digits"))?;
     parse_address(s).with_context(|| format!("reading {name}"))
@@ -497,6 +513,88 @@ pub fn part_from_json(v: &Value, name: &str) -> Result<Part> {
         claim: json_b256(get("claim")?, &format!("{name}.claim"))?,
         kind: json_b256(get("kind")?, &format!("{name}.kind"))?,
         qualifier: json_b256(get("qualifier")?, &format!("{name}.qualifier"))?,
+    })
+}
+
+/// A part of a parts file as a step sender reads it for a tally copy
+/// (`STEPS.md`, section 13.12, the parts): the members `pools`, `id` and
+/// `claim`, the words `kind` and `qualifier`, each of which may be `null`,
+/// and the places `kindPlace` and `qualifierPlace` when the part has both.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilePart {
+    pub pools: Address,
+    pub id: U256,
+    pub claim: B256,
+    /// The word `kind`, or `None` for `null`.
+    pub kind: Option<B256>,
+    /// The word `qualifier`, or `None` for `null`.
+    pub qualifier: Option<B256>,
+    /// `kindPlace` and `qualifierPlace`, when the part has both members.
+    pub places: Option<(u32, u32)>,
+}
+
+impl FilePart {
+    /// The part with its two 32-byte words, or `None` when a word is
+    /// `null`.
+    pub fn words(&self) -> Option<Part> {
+        Some(Part { pools: self.pools, id: self.id, claim: self.claim, kind: self.kind?, qualifier: self.qualifier? })
+    }
+}
+
+impl From<Part> for FilePart {
+    fn from(p: Part) -> FilePart {
+        FilePart {
+            pools: p.pools,
+            id: p.id,
+            claim: p.claim,
+            kind: Some(p.kind),
+            qualifier: Some(p.qualifier),
+            places: None,
+        }
+    }
+}
+
+/// A place from a JSON number from 0 to `2^32 − 1`.
+fn json_place(v: &Value, name: &str) -> Result<u32> {
+    v.as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| anyhow!("{name} must be a JSON number from 0 to 4294967295"))
+}
+
+/// A part of a parts file of a tally copy from a JSON object with the
+/// members `pools`, `id`, `claim`, `kind` and `qualifier` (each word a
+/// 32-byte word or `null`), and optionally both members `kindPlace` and
+/// `qualifierPlace` (`STEPS.md`, section 13.12, the parts). A part that has
+/// only one of the two places, or that has the word `null` and not both
+/// places, is refused.
+pub fn file_part_from_json(v: &Value, name: &str) -> Result<FilePart> {
+    let o = v.as_object().ok_or_else(|| anyhow!("{name} must be an object"))?;
+    let get = |k: &str| o.get(k).ok_or_else(|| anyhow!("{name} has no member {k}"));
+    let word = |k: &str| -> Result<Option<B256>> {
+        let w = get(k)?;
+        if w.is_null() { Ok(None) } else { json_b256(w, &format!("{name}.{k}")).map(Some) }
+    };
+    let kind = word("kind")?;
+    let qualifier = word("qualifier")?;
+    let places = match (o.get("kindPlace"), o.get("qualifierPlace")) {
+        (Some(k), Some(q)) => {
+            Some((json_place(k, &format!("{name}.kindPlace"))?, json_place(q, &format!("{name}.qualifierPlace"))?))
+        }
+        (None, None) => None,
+        _ => bail!("{name} has only one of the members kindPlace and qualifierPlace: give both, or neither"),
+    };
+    if places.is_none() && (kind.is_none() || qualifier.is_none()) {
+        bail!(
+            "{name} has the word null as its kind or qualifier and does not have both members kindPlace and qualifierPlace"
+        );
+    }
+    Ok(FilePart {
+        pools: json_address(get("pools")?, &format!("{name}.pools"))?,
+        id: json_u256(get("id")?, &format!("{name}.id"))?,
+        claim: json_b256(get("claim")?, &format!("{name}.claim"))?,
+        kind,
+        qualifier,
+        places,
     })
 }
 
@@ -673,6 +771,17 @@ mod tests {
     use super::*;
     use alloy::sol_types::SolValue;
 
+    #[test]
+    fn pool_pairs() {
+        let (p, id) = parse_pool_pair("0x00000000000000000000000000000000000000aa:12", "--parent").unwrap();
+        assert_eq!(p, Address::with_last_byte(0xaa));
+        assert_eq!(id, U256::from(12u8));
+        let (_, id) = parse_pool_pair("0x00000000000000000000000000000000000000aa:0x10", "--parent").unwrap();
+        assert_eq!(id, U256::from(16u8));
+        assert!(parse_pool_pair("0x00000000000000000000000000000000000000aa", "--parent").is_err());
+        assert!(parse_pool_pair("aa:1", "--parent").is_err());
+    }
+
     fn sample() -> ConfigV3 {
         let w = |b: u8| B256::repeat_byte(b);
         ConfigV3 {
@@ -738,6 +847,14 @@ mod tests {
         }
         assert_eq!(fields, 31);
         assert_eq!(FIELDS.len(), 31);
+    }
+
+    #[test]
+    fn address_of_has_the_selector_of_the_compiled_factory() {
+        let c = sample();
+        let data = address_of_call(&c);
+        assert_eq!(data[..4], ADDRESS_OF_SELECTOR);
+        assert_eq!(data[4..], c.abi_encode()[..]);
     }
 
     #[test]

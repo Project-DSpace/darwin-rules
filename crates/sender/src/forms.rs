@@ -223,7 +223,7 @@ pub async fn store_group(
 /// length plus 15 bytes (FORMAT.md, sections 12.3 and 12.4). A chain refuses creation
 /// code above its own cap on creation code, and code above its own cap on
 /// code; a call that runs out of gas also ends with no revert data. With
-/// `code_cap`, the words say whether the code is above it. The tool has no
+/// `code_cap`, the words state whether the code is above it. The tool has no
 /// cap of its own.
 pub fn no_revert_data_note(i: usize, length: usize, code_cap: Option<u64>) -> String {
     let length = u64::try_from(length).unwrap_or(u64::MAX);
@@ -236,10 +236,12 @@ A call that runs out of gas also gives no revert data"
     );
     match code_cap {
         Some(cap) if code > cap => s.push_str(&format!(
-            ". The stored code, {code} bytes, is larger than the cap of {cap} bytes that --code-cap gives: the group exceeds that cap on code"
+            ". The stored code, {code} bytes, is larger than the cap of {} that --code-cap gives: the group exceeds that cap on code",
+            crate::counted(cap, "byte", "bytes")
         )),
         Some(cap) => s.push_str(&format!(
-            ". The stored code, {code} bytes, is not larger than the cap of {cap} bytes that --code-cap gives: the group does not exceed that cap on code, so the cause is the chain's cap on creation code or the gas"
+            ". The stored code, {code} bytes, is not larger than the cap of {} that --code-cap gives: the group does not exceed that cap on code, so the cause is the chain's cap on creation code or the gas",
+            crate::counted(cap, "byte", "bytes")
         )),
         None => s.push_str(". Give --code-cap with the chain's cap on code to compare the stored code with it"),
     }
