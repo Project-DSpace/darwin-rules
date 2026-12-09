@@ -1,5 +1,5 @@
 {
-  "about": "Deployed addresses of FormStore, FormEvaluator and BundleJudgeV3Factory on chain 4663, deployed through the deterministic deployment proxy with salt zero. FormStore and FormEvaluator use contracts/creation/FormStore.hex and contracts/creation/FormEvaluator.hex from commit d214de0bcd80d0383c132b53fee29dddeb3b7dd5.",
+  "about": "Deployed addresses of FormStore, FormEvaluator, BundleJudgeV3Factory, TallyFactory, TallyJudge and VerdictMemo on chain 4663. FormStore, FormEvaluator, BundleJudgeV3Factory and TallyFactory were deployed through the deterministic deployment proxy with salt zero. FormStore and FormEvaluator use contracts/creation/FormStore.hex and contracts/creation/FormEvaluator.hex from commit d214de0bcd80d0383c132b53fee29dddeb3b7dd5. The constructor of TallyFactory deployed TallyJudge as the implementation of each copy that TallyFactory makes. The member tallyImplementation gives the address of TallyJudge. One call to makeMemo(formEvaluator) on TallyFactory deployed VerdictMemo, which is the memo of the deployed FormEvaluator (STEPS.md, section 13.4). The member verdictMemo gives the address of VerdictMemo.",
   "chainId": 4663,
   "proxy": "0x4e59b44847b379578588920cA78FbF26c0B4956C",
   "salt": "0x0000000000000000000000000000000000000000000000000000000000000000",
@@ -37,6 +37,32 @@
   "bundleJudgeV3CreationCode": {
     "file": "deployments/BundleJudgeV3.creation.hex",
     "keccak256": "0x58064ee616c59f000b86f226d0627c5f1f2f692a038b2495587960dd229fc621"
+  },
+  "tallyFactory": {
+    "address": "0xDE9D4FAbE863d155d11990aeFCcD085988c6A757",
+    "token": "0x511f76A3De41F000EC11EA4fD212fb3587c6cef3",
+    "tx": "0x9aa1f9915112d9ed30b3950b42eacebe4ef745f530ae67f80a654714a0c7f1ee",
+    "block": 133657477,
+    "creationCodeHash": "0x5f4ee050b53b505741bc432399a3b171c033ff6f9a68f40319ccbb958b014149",
+    "initCodeHash": "0xa22508f807a19ac2bf108d2e91f71441c5e24bce0678a15af415881ff5ab98cc",
+    "codeHash": "0x56ec028ba0368d7b9b373e42217270c5b75f7e672280cd0b822b2a9509ef2455"
+  },
+  "tallyImplementation": {
+    "address": "0xF2BA2B59C21Ba06F5f886fb123434cb0a9FD8C26",
+    "madeBy": "the constructor of tallyFactory",
+    "creationCodeHash": "0xdecb4cba5ba86c70a615ceebca1527ec804a85b3d845eac497883d2b19f5071c",
+    "initCodeHash": "0x94a8e1b11152af4da41d8809f9eb4ac4bcd2dfe8dce39fec43c213f1f05c6bb0",
+    "codeHash": "0x83e05ef2f78205b82c58a30913bb6ac99bdc5277dfdf2c4dfda34a86b255c2a0"
+  },
+  "verdictMemo": {
+    "address": "0x167C44B07b53274E51026dD2AE8b93a86cD3B29D",
+    "evaluator": "0xef8b922B7895133692D65325cb6298a4422a511c",
+    "evaluatorCodeHash": "0x21908a11ccf0f60061030c331a6b4505a969c81d77af6ae7c4bc83aa315aae60",
+    "tx": "0x273955adb566320ba79db70067b7327f49626bbb2c935b27a799afeb6732929b",
+    "block": 133657510,
+    "creationCodeHash": "0xe9fb1c989a0a1ffc790613a31eb5ef290fd4062c0574eaf7574f2a983ee4f98c",
+    "initCodeHash": "0x4000a818d271c69ff2bb95931ab88873654a993347977c05874d03d4835d6c02",
+    "codeHash": "0x7212bccb7fdce7ad602489b39f44006c2ef44eebc79f816404747e173989b134"
   },
   "addressVectors": "deployments/address-vectors.json"
 }
