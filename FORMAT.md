@@ -735,7 +735,7 @@ Each of the four items below gives a changed declaration or a changed group and 
 The type `Tally.Decl` and the Bend definitions that make the presented list of each mode of a declaration (section 17) and the binary-count encoding (section 18) are written once, in the Bend package `tally-core`. A **declaration package** is a Bend package that imports `tally-core` and defines declarations. Its build records the declaration key of each of its declarations and the id of the `tally-core` that the package imports, and the manifest of the package lists the ids of the packages that it imports. The **canonical id** of `tally-core` is the id that the build of `tally-core` prints:
 
 ```
-0xee01e5c2ac87e40bf780ac1eee624319e63281ada481131ea5ad750c80bc9778
+0xa8edd4d5a3a0e83ee2bddc07b29363f974c92fb197fde4f5d71158e07098ce74
 ```
 
 A build of `tally-core` from other sources prints another id. A tool that reads a declaration package takes the canonical id of this section, which is part of the code of the tool. The tool does not take the id from the package that the tool reads, or from the `tally-core` next to which that package was built. The tool compares, as 32-byte values (the case of the hex digits ignored), the id of `tally-core` that the record of the build of the package names, which must be equal to the canonical id, and then the ids that the manifest of the package lists, which must include the canonical id. When a comparison fails, the tool states the first comparison that fails, and does not show a law of that package as a law about the presented list of section 17 or 18: a package that imports another `tally-core` can prove its laws about the definitions of that other package.
